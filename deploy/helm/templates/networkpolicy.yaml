@@ -115,7 +115,9 @@ spec:
     {{- end }}
     # CD-19 — Commercial domain callers (Billing + Entitlements).
     # Billing (ns: billing, SA: commercial-billing) calls I-11 and I-18.
-    # Entitlements (ns: commercial, SA: commercial-entitlements) calls I-17.
+    # Entitlements (ns: commercial, SA: commercial-entitlements) calls I-17,
+    # from its server pods and from its reconciler CronJob pods (same SA,
+    # different pod label — see commercialCallers.entitlements.reconcilerPodSelector).
     # Only the API port is opened; metrics port is NOT included here.
     {{- if .Values.commercialCallers.enabled }}
     - from:
@@ -135,6 +137,14 @@ spec:
           podSelector:
             matchLabels:
               {{- toYaml .Values.commercialCallers.entitlements.podSelector | nindent 14 }}
+        {{- with .Values.commercialCallers.entitlements.reconcilerPodSelector }}
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $.Values.commercialCallers.entitlements.namespaceSelector | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
+        {{- end }}
       ports:
         - port: {{ .Values.service.port }}
           protocol: TCP

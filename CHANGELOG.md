@@ -6,6 +6,10 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed (2026-11-29 — Entitlements reconciler admitted on I-17, LLD rev 2.68)
+
+- **The NetworkPolicy admits Entitlements' reconciler CronJob pods.** Entitlements' `catalog-refresh`, `override-expiry` and `addon-expiry` jobs now read I-17. They run in namespace `commercial` under the same SA as the server but with the pod label `app.kubernetes.io/name: commercial-entitlements-reconciler`, so their calls were dropped at L4. New Helm value `commercialCallers.entitlements.reconcilerPodSelector` (default that label) adds a second peer to the Entitlements ingress rule, API port only; `{}` drops it and never admits the whole namespace. Istio is unchanged: the principal rule already admits the shared SA on GET `*/plan-context` only. `make helm-access-check` now requires both Entitlements labels in staging and prod.
+
 ### Changed (2026-11-28 — Billing compatibility check C-1 to C-3, LLD rev 2.67)
 
 - **C-3: a cancel or past-due event for a reverted conversion is acked, not dead-lettered.** `TenantSubscriptionCancelled` and `TenantPaymentPastDue` for a tenant reset by an RP-4 conversion revert used to fail `chk_subscription_started_required`, be retried and land in `billing-orgm-q-dlq`. The consumer now records the event as processed and logs a warning, with no status, watermark or relay change. The projection lock reads the new `TenantProjectionLock.RevertedConversion` (`subscription_started_at IS NULL AND trial_plan IS NOT NULL`). A trial that never converted is excluded: the event may have overtaken RP's `TenantConverted`, so it is still retried until the conversion lands. Postgres tests `TestConsumer_BillingEventForRevertedConversion_AckedAsNoOp` and `TestConsumer_CancelBeforeTenantConverted_RetriedThenApplies`.
