@@ -504,6 +504,16 @@ commercialCallers:
       kubernetes.io/metadata.name: commercial
     podSelector:
       app.kubernetes.io/name: commercial-entitlements
+    # Entitlements' reconciler CronJob pods (catalog-refresh, override-expiry,
+    # addon-expiry) recompute tenants and read I-17 too. They run under the
+    # same SA, so the Istio principal rule already admits them, but carry their
+    # own pod label: the server's label is its Service selector, so Job pods
+    # cannot reuse it. Admitted as a second NetworkPolicy peer, same namespace,
+    # API port only (Entitlements hand-off 2026-11-29, LLD rev 2.68).
+    # Set to {} to drop the peer; an empty selector never renders, so it can
+    # never admit the whole namespace.
+    reconcilerPodSelector:
+      app.kubernetes.io/name: commercial-entitlements-reconciler
 
   # Istio AuthorizationPolicy — only render when the service mesh is present.
   # The NetworkPolicy above enforces L3/L4; AuthorizationPolicy adds L7 mTLS

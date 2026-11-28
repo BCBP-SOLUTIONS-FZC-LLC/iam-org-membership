@@ -19,6 +19,9 @@
 //   - NetworkPolicy (L4): the billing, commercial and bff namespaces are
 //     admitted only together with their caller's pod labels, on the API port
 //     only; no rule admits them (or every namespace) by namespace alone.
+//     commercial is admitted for exactly two labels — the Entitlements server
+//     and its reconciler CronJob pods (same SA, LLD rev 2.68) — and both must
+//     be present.
 //
 // The app layer (L7 inside the service) is pinned separately by
 // TestCommercialSystemAllowedRoutes_StableKeys
@@ -38,6 +41,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -96,11 +100,12 @@ var wantTenderOps = []op{
 var wantExistingCallerNamespaces = []string{"gateway", "iam", "observability"}
 
 // Namespaces that may only ever be admitted per pod (NetworkPolicy), with
-// the pod label each must carry.
-var podScopedNamespaces = map[string]string{
-	"billing":    "commercial-billing",
-	"commercial": "commercial-entitlements",
-	"bff":        "bff-signup",
+// the pod labels (app.kubernetes.io/name) each may carry. Every listed label
+// must be admitted, and no other.
+var podScopedNamespaces = map[string][]string{
+	"billing":    {"commercial-billing"},
+	"commercial": {"commercial-entitlements", "commercial-entitlements-reconciler"},
+	"bff":        {"bff-signup"},
 }
 
 func TestAccessMatrix_Staging(t *testing.T) { checkAccessMatrix(t, "values-staging.yaml") }
@@ -262,7 +267,7 @@ func normaliseOps(t *testing.T, overlay string, rule int, to any) []op {
 
 func checkNetworkPolicy(t *testing.T, overlay string, np map[string]any) {
 	t.Helper()
-	admitted := map[string]bool{}
+	admitted := map[string]bool{} // "ns/label"
 	for i, r := range asSlice(asMap(np["spec"])["ingress"]) {
 		rule := asMap(r)
 		froms := asSlice(rule["from"])
@@ -285,26 +290,30 @@ func checkNetworkPolicy(t *testing.T, overlay string, np map[string]any) {
 				continue
 			}
 			ns, _ := nsLabels["kubernetes.io/metadata.name"].(string)
-			wantPod, scoped := podScopedNamespaces[ns]
+			wantPods, scoped := podScopedNamespaces[ns]
 			if !scoped {
 				continue
 			}
-			podLabels := asMap(asMap(peer["podSelector"])["matchLabels"])
-			if got, _ := podLabels["app.kubernetes.io/name"].(string); got != wantPod || len(podLabels) == 0 {
-				t.Errorf("[%s] ingress rule %d admits namespace %q without its pod selector (want app.kubernetes.io/name=%s, got %v)",
-					overlay, i, ns, wantPod, peer["podSelector"])
+			podSel := asMap(peer["podSelector"])
+			podLabels := asMap(podSel["matchLabels"])
+			got, _ := podLabels["app.kubernetes.io/name"].(string)
+			if !slices.Contains(wantPods, got) || podSel["matchExpressions"] != nil {
+				t.Errorf("[%s] ingress rule %d admits namespace %q without one of its pod selectors (want app.kubernetes.io/name in %v, got %v)",
+					overlay, i, ns, wantPods, peer["podSelector"])
 				continue
 			}
 			ports := asSlice(rule["ports"])
 			if len(ports) != 1 || toInt(asMap(ports[0])["port"]) != apiPort {
 				t.Errorf("[%s] ingress rule %d: namespace %q must be admitted on the API port %d only, got %v", overlay, i, ns, apiPort, ports)
 			}
-			admitted[ns] = true
+			admitted[ns+"/"+got] = true
 		}
 	}
-	for ns := range podScopedNamespaces {
-		if !admitted[ns] {
-			t.Errorf("[%s] namespace %q is not admitted at all (its caller would be blocked at L4)", overlay, ns)
+	for ns, pods := range podScopedNamespaces {
+		for _, pod := range pods {
+			if !admitted[ns+"/"+pod] {
+				t.Errorf("[%s] namespace %q is not admitted for pods app.kubernetes.io/name=%s (that caller would be blocked at L4)", overlay, ns, pod)
+			}
 		}
 	}
 }
