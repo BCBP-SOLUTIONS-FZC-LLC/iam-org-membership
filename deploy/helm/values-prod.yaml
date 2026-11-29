@@ -27,3 +27,10 @@ tenderCaller:
   namespaceSelector:
     kubernetes.io/metadata.name: tender-management
   podSelector: {}
+
+# LLM Workers — I-8 GET */memberships only (LLD rev 2.69). Admits only the
+# llm-workers ServiceAccount (Istio) and pods labelled
+# app.kubernetes.io/name: llm-workers (NetworkPolicy) — see values.yaml. The
+# namespace needs Istio sidecar injection before this takes effect.
+llmWorkersCaller:
+  enabled: true

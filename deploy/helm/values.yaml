@@ -453,6 +453,33 @@ tenderCaller:
     kubernetes.io/metadata.name: tender-management
   podSelector: {}   # {} = any Tender pod in that namespace
 
+# LLM Workers (llm-workers namespace, LLD rev 2.69) — I-8
+# GET /api/v1/internal/users/:id/memberships only. Temporal workers have no
+# user request, so they re-read a principal's memberships before each section
+# as the llm-system principal (x-user-id / x-tenant-roles: llm-system).
+# Admitted per pod and per ServiceAccount, never per namespace, so nothing
+# else placed in llm-workers (Temporal UI, debug pods, jobs) gets anything:
+#   - NetworkPolicy: only pods matching podSelector in llm-workers, API port.
+#     podSelector is required — an empty selector would admit the whole
+#     namespace, so the chart fails instead. In dev (no Istio) this is the
+#     only network gate.
+#   - Istio AuthorizationPolicy (commercialCallers.istio.enabled): the
+#     llm-workers ServiceAccount's SPIFFE principal, GET */memberships only,
+#     notPaths /api/v1/tenants/*.
+#   - App layer: llmSystemAllowedRoutes limits the llm-system principal to I-8.
+# Contract for the LLM team (their chart): every worker Deployment (one per
+# task queue) runs as ServiceAccount llm-workers and carries the pod label
+# app.kubernetes.io/name: llm-workers (queues told apart by
+# app.kubernetes.io/component).
+llmWorkersCaller:
+  enabled: false   # base default; set true in env-specific values files
+  namespace: llm-workers
+  serviceAccountName: llm-workers
+  namespaceSelector:
+    kubernetes.io/metadata.name: llm-workers
+  podSelector:
+    app.kubernetes.io/name: llm-workers
+
 # Signup BFF (Signup BFF decision BFF-1 / C-5) — the one public-facing caller
 # of an internal route. It calls only I-1 (POST /api/v1/internal/tenants) —
 # plus PUB-1 (GET /api/v1/public/tenants/resolve) server-side, as the slug

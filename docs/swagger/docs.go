@@ -1191,7 +1191,7 @@ const docTemplate = `{
         },
         "/internal/users/{id}/memberships": {
             "get": {
-                "description": "SLO 15 ms cache-hit / 30 ms miss (§21). Derived ` + "`" + `member` + "`" + ` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter.",
+                "description": "SLO 15 ms cache-hit / 30 ms miss (§21). Derived ` + "`" + `member` + "`" + ` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter. Accepts iam-system (AuthZ Enrichment) and llm-system (llm-workers principal re-read, LLD rev 2.69).",
                 "produces": [
                     "application/json"
                 ],

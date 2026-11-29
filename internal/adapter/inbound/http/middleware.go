@@ -39,6 +39,7 @@ type bridgedIdentity struct {
 // parsed as ordinary UUIDs (RLS-5/IAPI-2):
 //   - "iam-system"        → uuid.Nil   (IamSystemSentinelUUID)
 //   - "commercial-system" → CommercialSystemUUID (CD-19)
+//   - "llm-system"        → LlmSystemUUID (llm-workers, LLD rev 2.69)
 func parseBridgedIdentity(in bridgedIdentity) (*requestctx.RequestContext, *problem.Error) {
 	var userID uuid.UUID
 	switch in.UserIDStr {
@@ -46,6 +47,8 @@ func parseBridgedIdentity(in bridgedIdentity) (*requestctx.RequestContext, *prob
 		userID = uuid.Nil
 	case requestctx.CommercialSystemPrincipal:
 		userID = requestctx.CommercialSystemUUID
+	case requestctx.LlmSystemPrincipal:
+		userID = requestctx.LlmSystemUUID
 	default:
 		id, err := uuid.Parse(in.UserIDStr)
 		if err != nil {
@@ -137,7 +140,8 @@ func RequireJSONContentType() gin.HandlerFunc {
 // this middleware is defense-in-depth.
 //
 // Deprecated: prefer RequireInternalCaller for the internal group, which also
-// accepts commercial-system on the three CD-19 routes. RequireSystemRole is
+// accepts commercial-system on the three CD-19 routes and llm-system on I-8.
+// RequireSystemRole is
 // kept for any caller that explicitly wants iam-system-only access.
 func RequireSystemRole() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -161,13 +165,23 @@ var commercialSystemAllowedRoutes = map[string]bool{
 	"GET /api/v1/internal/tenants/:id/plan-change-check": true, // I-18 — Billing downgrade guard
 }
 
+// llmSystemAllowedRoutes is the per-route allow-list for the llm-system
+// principal (the llm-workers Temporal workers, LLD rev 2.69). Workers have no
+// user request, so they re-read a principal's memberships through I-8 before
+// each section; that is the only Core route they need. Same key format as
+// commercialSystemAllowedRoutes.
+var llmSystemAllowedRoutes = map[string]bool{
+	"GET /api/v1/internal/users/:id/memberships": true, // I-8 — llm-workers principal re-read
+}
+
 // RequireInternalCaller gates /api/v1/internal/* routes. It accepts:
 //   - iam-system principal on every internal route (existing AUTH-5 behaviour)
 //   - commercial-system principal on the three CD-19 routes only
 //     (I-11, I-17, I-18 — see commercialSystemAllowedRoutes)
+//   - llm-system principal on I-8 only (see llmSystemAllowedRoutes)
 //
-// Any other caller, or a commercial-system caller on a non-allowed route,
-// receives 403 insufficient_role. NetworkPolicy + Istio AuthorizationPolicy
+// Any other caller, or a commercial-system / llm-system caller on a route
+// outside its allow-list, receives 403 insufficient_role. NetworkPolicy + Istio AuthorizationPolicy
 // are the primary defence; this middleware is application-layer defence-in-depth.
 func RequireInternalCaller() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -189,6 +203,16 @@ func RequireInternalCaller() gin.HandlerFunc {
 				return
 			}
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("commercial-system is not authorised on this internal route"))
+			return
+		}
+		if rc.IsLlmSystem() {
+			// llm-system: allowed only on the explicit per-route list.
+			key := c.Request.Method + " " + c.FullPath()
+			if llmSystemAllowedRoutes[key] {
+				c.Next()
+				return
+			}
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("llm-system is not authorised on this internal route"))
 			return
 		}
 		gincommon.AbortWithProblem(c, problem.NewForbiddenError("internal route requires iam-system role"))
@@ -408,7 +432,9 @@ func toDomainProblem(err error) error {
 }
 
 // RejectSystemPrincipal enforces AUTH-5: the reserved system principal
-// (iam-system, …00a1) is accepted only on /api/v1/internal/* routes. On
+// (iam-system, …00a1) is accepted only on /api/v1/internal/* routes. The
+// other reserved principals — commercial-system (…00c1, CD-19) and
+// llm-system (…00d1) — are refused the same way (LLD rev 2.69). On
 // tenant-facing and operator routes it is refused with 403 and never widens
 // access (BUG-7). Register it first on those groups, before any gate that
 // would otherwise skip its checks for iam-system.
@@ -417,7 +443,9 @@ func RejectSystemPrincipal() gin.HandlerFunc {
 		rc, ok := requestctx.FromContext(c.Request.Context())
 		// x-user-id "iam-system" is bridged to uuid.Nil (parseBridgedIdentity),
 		// whatever roles came with it; the sentinel UUID is the same principal.
-		if ok && (rc.IsSystem() || rc.UserID == uuid.Nil || rc.UserID.String() == requestctx.IamSystemSentinelUUID) {
+		if ok && (rc.IsSystem() || rc.UserID == uuid.Nil || rc.UserID.String() == requestctx.IamSystemSentinelUUID ||
+			rc.IsCommercialSystem() || rc.UserID == requestctx.CommercialSystemUUID ||
+			rc.IsLlmSystem() || rc.UserID == requestctx.LlmSystemUUID) {
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("the system principal is accepted only on internal routes").
 				WithCode("INSUFFICIENT_ROLE"))
 			return

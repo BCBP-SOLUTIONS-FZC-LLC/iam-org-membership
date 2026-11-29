@@ -6,6 +6,16 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added (2026-11-29 — LLM Workers admitted on I-8 as `llm-system`, LLD rev 2.69)
+
+- **New `llm-system` principal, I-8 only.** The `llm-workers` Temporal workers re-read a principal's memberships before each section with no user request (LLM Workers gap IA-3). They send `x-user-id: llm-system`, `x-tenant-roles: llm-system`, `x-tenant-id: <tenant>` and `?tenant_id=<tenant>`. `RequireInternalCaller` admits the principal on `GET /api/v1/internal/users/:id/memberships` only (`llmSystemAllowedRoutes`) and answers 403 elsewhere; `RejectSystemPrincipal` refuses it on tenant-facing and operator routes. Its sentinel UUID `00000000-0000-0000-0000-0000000000d1` is reserved, so it can never be enrolled as a member.
+- **Helm `llmWorkersCaller`** (base off; on in dev, staging and prod), admitted per ServiceAccount and per pod, never per namespace. The LLM team implements the names: ServiceAccount `llm-workers` and pod label `app.kubernetes.io/name: llm-workers` on every worker Deployment. NetworkPolicy admits only pods with that label in `llm-workers`, on the API port; the chart fails on an empty `podSelector`. The Istio rule admits only the principal `cluster.local/ns/llm-workers/sa/llm-workers`, GET `*/memberships` (`notPaths /api/v1/tenants/*`). The CD-19 access-matrix test pins both. The AuthorizationPolicy render guard now also counts `tenderCaller` and `llmWorkersCaller`.
+
+### Fixed (2026-11-29 — LLD rev 2.69)
+
+- **`commercial-system` is refused on tenant-facing and operator routes.** `RejectSystemPrincipal` (AUTH-5) refused only `iam-system`, so a request carrying the `commercial-system` role or its `…00c1` sentinel as `x-user-id` passed that gate on `/tenants/:id`, `/me` and `/operator`. It now answers `403 INSUFFICIENT_ROLE`, like `iam-system` and `llm-system`.
+- **Docs name the internal-route gate correctly.** ARCHITECTURE.md, `docs/architecture/mermaid/request-flow.mmd`, LLD §5.1 and `.claude/{architecture,api-caching-events}.md` said `RequireSystemRole` (iam-system only, deprecated and unused). The router uses `RequireInternalCaller`, which also admits `commercial-system` and `llm-system` on their allow-lists.
+
 ### Changed (2026-11-29 — Entitlements reconciler admitted on I-17, LLD rev 2.68)
 
 - **The NetworkPolicy admits Entitlements' reconciler CronJob pods.** Entitlements' `catalog-refresh`, `override-expiry` and `addon-expiry` jobs now read I-17. They run in namespace `commercial` under the same SA as the server but with the pod label `app.kubernetes.io/name: commercial-entitlements-reconciler`, so their calls were dropped at L4. New Helm value `commercialCallers.entitlements.reconcilerPodSelector` (default that label) adds a second peer to the Entitlements ingress rule, API port only; `{}` drops it and never admits the whole namespace. Istio is unchanged: the principal rule already admits the shared SA on GET `*/plan-context` only. `make helm-access-check` now requires both Entitlements labels in staging and prod.

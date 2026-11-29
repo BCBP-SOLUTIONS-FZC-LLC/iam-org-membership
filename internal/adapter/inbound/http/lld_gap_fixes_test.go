@@ -49,6 +49,34 @@ func TestRejectSystemPrincipal_SentinelUUID_403(t *testing.T) {
 	assert.False(t, reached)
 }
 
+// commercial-system (CD-19) is internal-only too (LLD rev 2.69).
+func TestRejectSystemPrincipal_CommercialSystemRole_403(t *testing.T) {
+	rc := &requestctx.RequestContext{UserID: uuid.New(), TenantID: uuid.New(), Roles: []string{requestctx.CommercialSystemPrincipal}}
+	w, reached := runPrincipalGate(t, RejectSystemPrincipal(), rc)
+	assert.False(t, reached, "commercial-system must not reach a tenant-facing handler")
+	assertErrorCode(t, w, http.StatusForbidden, "INSUFFICIENT_ROLE")
+}
+
+func TestRejectSystemPrincipal_CommercialSentinelUUID_403(t *testing.T) {
+	rc := &requestctx.RequestContext{UserID: requestctx.CommercialSystemUUID, TenantID: uuid.New(), Roles: []string{"tenant_owner"}}
+	_, reached := runPrincipalGate(t, RejectSystemPrincipal(), rc)
+	assert.False(t, reached)
+}
+
+// llm-system (LLD rev 2.69) is an internal-only principal too.
+func TestRejectSystemPrincipal_LlmSystemRole_403(t *testing.T) {
+	rc := &requestctx.RequestContext{UserID: uuid.New(), TenantID: uuid.New(), Roles: []string{requestctx.LlmSystemPrincipal}}
+	w, reached := runPrincipalGate(t, RejectSystemPrincipal(), rc)
+	assert.False(t, reached, "llm-system must not reach a tenant-facing handler")
+	assertErrorCode(t, w, http.StatusForbidden, "INSUFFICIENT_ROLE")
+}
+
+func TestRejectSystemPrincipal_LlmSentinelUUID_403(t *testing.T) {
+	rc := &requestctx.RequestContext{UserID: requestctx.LlmSystemUUID, TenantID: uuid.New(), Roles: []string{"tenant_owner"}}
+	_, reached := runPrincipalGate(t, RejectSystemPrincipal(), rc)
+	assert.False(t, reached)
+}
+
 func TestRejectSystemPrincipal_TenantOwner_Passes(t *testing.T) {
 	_, reached := runPrincipalGate(t, RejectSystemPrincipal(), tenantOwnerCtx(uuid.New()))
 	assert.True(t, reached, "an ordinary member is not affected")

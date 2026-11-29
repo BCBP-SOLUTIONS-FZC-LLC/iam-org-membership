@@ -30,3 +30,14 @@ func TestIamSystemSentinelUUID_LiteralValue(t *testing.T) {
 	assert.NotEqual(t, uuid.MustParse(want), uuid.Nil,
 		"IamSystemSentinelUUID and uuid.Nil are distinct — the documented value differs from the runtime mapping by design")
 }
+
+// TestLlmSystemUUID_LiteralValue pins the llm-system sentinel (LLD rev 2.69).
+// It must stay distinct from the a1 and c1 sentinels.
+func TestLlmSystemUUID_LiteralValue(t *testing.T) {
+	const want = "00000000-0000-0000-0000-0000000000d1"
+	assert.Equal(t, want, LlmSystemSentinelUUID)
+	assert.Equal(t, uuid.MustParse(want), LlmSystemUUID)
+	assert.NotEqual(t, LlmSystemSentinelUUID, CommercialSystemSentinelUUID)
+	assert.NotEqual(t, LlmSystemSentinelUUID, IamSystemSentinelUUID)
+	assert.Equal(t, "llm-system", LlmSystemPrincipal, "wire value sent by llm-workers in x-user-id / x-tenant-roles")
+}
