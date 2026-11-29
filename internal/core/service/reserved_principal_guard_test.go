@@ -74,4 +74,15 @@ func TestIsReservedSystemPrincipal_IsConsistentWithRequestctxConstants(t *testin
 		"uuid.Nil (iam-system) must be reserved in domain package")
 	require.True(t, domain.IsReservedSystemPrincipal(requestctx.CommercialSystemUUID),
 		"CommercialSystemUUID must be reserved in domain package (CD-19)")
+	require.True(t, domain.IsReservedSystemPrincipal(requestctx.LlmSystemUUID),
+		"LlmSystemUUID must be reserved in domain package (LLD rev 2.69)")
+}
+
+// TestMembershipService_ReservedPrincipal_LlmSystem_IsBlockedBeforeTokenService
+// pins that the llm-system sentinel can never be enrolled, even when the
+// Token Service would say "not a service account".
+func TestMembershipService_ReservedPrincipal_LlmSystem_IsBlockedBeforeTokenService(t *testing.T) {
+	svc := &MembershipService{tokenService: &tokenServiceAlwaysNotSA{}}
+	result := svc.isServiceAccountOrDegrade(context.Background(), uuid.New(), requestctx.LlmSystemUUID)
+	assert.True(t, result, "llm-system sentinel must be treated as a reserved principal")
 }

@@ -80,9 +80,9 @@ Ground truth, read the relevant parts before judging:
    retried; handlers are idempotent under redelivery and return errors only
    for retryable failures.
 9. **Access boundary (CD-19, IAPI-1/2).** A new internal route reachable by a
-   cross-namespace caller (Billing, Entitlements, Signup BFF, workflow-app)
+   cross-namespace caller (Billing, Entitlements, Signup BFF, workflow-app, tender-management, llm-workers)
    needs its path in `deploy/helm/templates/authorizationpolicy.yaml`, in
-   the app-layer allow-list where one exists (`commercialSystemAllowedRoutes`),
+   the app-layer allow-list where one exists (`commercialSystemAllowedRoutes`, `llmSystemAllowedRoutes`),
    and in `test/helm/access_matrix_test.go`. A route only IAM services call
    must not be added to those rules.
 10. **Layering.** `internal/core/*` imports no adapter (service may import

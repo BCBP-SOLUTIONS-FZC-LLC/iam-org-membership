@@ -3,7 +3,7 @@
 ## 5.1 API Conventions
 
 - All routes under `/api/v1`. Breaking changes ship under `/api/v2`. Endpoint catalogue below writes paths **in full** (`/api/v1/...`).
-- Middleware (`router.go`): 1 MB body cap → `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s) → `NormalizeAuthErrors`; then on the `/api/v1` group `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → `GUCBridgeMiddleware` → `RequireJSONContentType`, plus `RequireActiveTenant`/`RequireActiveMembership` on `/tenants/*`, `RequireOperatorRole` on `/operator/*`, `RequireSystemRole` on `/internal/*`. PUB-1 is registered on the engine, outside the protected group.
+- Middleware (`router.go`): 1 MB body cap → `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s) → `NormalizeAuthErrors`; then on the `/api/v1` group `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → `GUCBridgeMiddleware` → `RequireJSONContentType`, plus `RequireActiveTenant`/`RequireActiveMembership` on `/tenants/*`, `RequireOperatorRole` on `/operator/*`, `RequireInternalCaller` on `/internal/*` (iam-system all; commercial-system I-11/I-17/I-18; llm-system I-8). PUB-1 is registered on the engine, outside the protected group.
 - **Four route prefixes with distinct auth models:**
 
 | Prefix | Callers | Auth | Ingress |
@@ -76,7 +76,7 @@
 | I-4 | `PATCH /tenants/:id/members/:user_id` | Event Consumer | Update status from Keycloak lifecycle |
 | I-5 | `DELETE /tenants/:id/members/:user_id` | Event Consumer | Soft-delete on Keycloak `USER_DELETE` — **not** delegate-impact gated (DEC-1, TM-12); sets `ownerless_since` if last owner (TM-12/T-13) |
 | I-6/I-7 | *retired (§16 A26)* | — | Quota moved to Usage & Metering |
-| **I-8** | `GET /users/:id/memberships` | **AuthZ Enrichment (hot path)** | Full membership context for header injection |
+| **I-8** | `GET /users/:id/memberships` | **AuthZ Enrichment (hot path)**; LLM Workers as `llm-system` (I-8 only, LLD rev 2.69) | Full membership context for header injection |
 | I-9 | `GET /tenants/:id/locale` | LLM Service | Tenant default locale for prompt assembly |
 | I-10 | `POST /tenants/:id/dept-memberships` | Event Consumer | SAML group assertion → dept memberships **+ additive tenant-role grants** (§8.5, GTRM-4) |
 | I-11 | `GET /tenants/:id/seat-usage` | Billing | Same handler as P-27; pre-check before seat reduction |

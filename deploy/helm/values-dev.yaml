@@ -17,3 +17,10 @@ commercialCallers:
       - iam                    # IAM namespace: AuthZ Enrichment, Group Mapping, Audit Log, Tender ACL, Delegation, Event Consumer
       - gateway                # Ingress controller / Envoy Gateway data plane
       - observability          # Prometheus scrape (port 9090 only — enforced at L3 by metricsIngress)
+
+# LLM Workers — I-8 (LLD rev 2.69). No Istio in dev, so the NetworkPolicy is
+# the only network gate: it admits only pods labelled
+# app.kubernetes.io/name: llm-workers in llm-workers (see values.yaml), and
+# llmSystemAllowedRoutes limits the llm-system principal to I-8.
+llmWorkersCaller:
+  enabled: true

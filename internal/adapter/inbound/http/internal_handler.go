@@ -23,8 +23,9 @@ import (
 // I-12 (tender ACL check) retired ADR-0007 Wave 3 Phase 6 — moved to
 // iam-tender-acl's TAC-4; ID never reused.
 //
-// All internal routes are gated by RequireSystemRole middleware (RLS-5,
-// IAPI-2, AUTH-5).
+// All internal routes are gated by RequireInternalCaller (RLS-5, IAPI-2,
+// AUTH-5): iam-system on every route, commercial-system on I-11/I-17/I-18,
+// llm-system on I-8.
 type InternalHandler struct {
 	provisioning      *service.ProvisioningService
 	authz             *service.AuthZService
@@ -414,7 +415,7 @@ func (h *InternalHandler) DeleteMember(c *gin.Context) {
 // active membership in that tenant. See MembershipProjection for shape.
 //
 // @Summary      I-8 — HOT PATH: full membership projection (AuthZ Enrichment)
-// @Description  SLO 15 ms cache-hit / 30 ms miss (§21). Derived `member` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter.
+// @Description  SLO 15 ms cache-hit / 30 ms miss (§21). Derived `member` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter. Accepts iam-system (AuthZ Enrichment) and llm-system (llm-workers principal re-read, LLD rev 2.69).
 // @Tags         internal
 // @Produce      json
 // @Param        id         path      string   true  "User UUID"    format(uuid)

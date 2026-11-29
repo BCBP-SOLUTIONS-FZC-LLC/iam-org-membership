@@ -193,3 +193,56 @@ func TestCommercialSystemAllowedRoutes_StableKeys(t *testing.T) {
 	assert.Len(t, commercialSystemAllowedRoutes, len(want),
 		"allow-list must have exactly %d entries — add a test if you add a route", len(want))
 }
+
+// ── llm-system (llm-workers, LLD rev 2.69) ───────────────────────────────
+
+func TestParseBridgedIdentity_LlmSystem_MapsToSentinelUUID(t *testing.T) {
+	rc, er := parseBridgedIdentity(bridgedIdentity{
+		UserIDStr:   "llm-system",
+		TenantIDStr: "550e8400-e29b-41d4-a716-446655440000",
+		Roles:       []string{"llm-system"},
+	})
+	if er != nil {
+		t.Fatalf("unexpected error: %+v", er)
+	}
+	assert.Equal(t, requestctx.LlmSystemUUID, rc.UserID, "llm-system must map to the fixed sentinel UUID")
+	assert.True(t, rc.IsLlmSystem())
+	assert.False(t, rc.IsSystem(), "llm-system must NOT be treated as iam-system")
+	assert.False(t, rc.IsCommercialSystem())
+}
+
+func TestRequireInternalCaller_LlmSystem_I8_Allowed(t *testing.T) {
+	rc := &requestctx.RequestContext{Roles: []string{"llm-system"}}
+	w := simulateRoute(t, "GET", "/api/v1/internal/users/:id/memberships", rc)
+	assert.Equal(t, http.StatusOK, w.Code, "llm-system must be allowed on I-8")
+}
+
+// Every other internal route is refused, reads and writes alike.
+func TestRequireInternalCaller_LlmSystem_OtherRoutes_Forbidden(t *testing.T) {
+	rc := &requestctx.RequestContext{Roles: []string{"llm-system"}}
+	for _, r := range []struct{ method, path string }{
+		{"POST", "/api/v1/internal/tenants"},                        // I-1
+		{"GET", "/api/v1/internal/tenants/:id/locale"},              // I-9
+		{"GET", "/api/v1/internal/tenants/:id/plan-context"},        // I-17
+		{"GET", "/api/v1/internal/tenants/:id/seat-usage"},          // I-11
+		{"GET", "/api/v1/internal/subscription-lapses"},             // I-16
+		{"POST", "/api/v1/internal/tenants/:id/members"},            // I-3
+		{"DELETE", "/api/v1/internal/tenants/:id/members/:user_id"}, // I-5
+	} {
+		t.Run(r.method+" "+r.path, func(t *testing.T) {
+			w := simulateRoute(t, r.method, r.path, rc)
+			assert.Equal(t, http.StatusForbidden, w.Code, "llm-system must be 403 outside I-8")
+		})
+	}
+}
+
+// TestLlmSystemAllowedRoutes_StableKeys pins the exact allow-list. A route
+// rename would otherwise silently lock llm-workers out of I-8.
+func TestLlmSystemAllowedRoutes_StableKeys(t *testing.T) {
+	want := []string{"GET /api/v1/internal/users/:id/memberships"}
+	for _, k := range want {
+		assert.True(t, llmSystemAllowedRoutes[k], "allow-list must contain key %q", k)
+	}
+	assert.Len(t, llmSystemAllowedRoutes, len(want),
+		"allow-list must have exactly %d entries — add a test if you add a route", len(want))
+}

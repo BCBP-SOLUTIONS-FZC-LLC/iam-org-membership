@@ -87,7 +87,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 | I-3 | `POST /tenants/:id/members` | Event Consumer | Add membership from Keycloak `REGISTER` — also the invitation-acceptance path |
 | I-4 | `PATCH /tenants/:id/members/:user_id` | Event Consumer | Update membership status from a Keycloak lifecycle event |
 | I-5 | `DELETE /tenants/:id/members/:user_id` | Event Consumer | Soft-delete on Keycloak `USER_DELETE` — not delegate-impact gated, never refused (DEC-1, TM-12) |
-| I-8 | `GET /users/:id/memberships` | **AuthZ Enrichment (hot path)** | Full membership context for header injection — four-table join |
+| I-8 | `GET /users/:id/memberships` | **AuthZ Enrichment (hot path)**; LLM Workers as `llm-system` (I-8 only, LLD rev 2.69) | Full membership context for header injection — four-table join |
 | I-9 | `GET /tenants/:id/locale` | LLM Service | Tenant default locale for prompt assembly |
 | I-10 | `POST /tenants/:id/dept-memberships` | Event Consumer | SAML group assertion → dept memberships + additive tenant-role grants |
 | I-11 | `GET /tenants/:id/seat-usage` | Billing | Same handler as P-27; pre-check before seat reduction |
@@ -193,7 +193,7 @@ iam-org-membership/
 ├── api/
 │   └── asyncapi.yaml                  # AsyncAPI — iam.membership.events (12) + iam.tenant.events (2)
 ├── docs/
-│   ├── lld/                           # LLD v2.68 — §16 open-question register, §17 error taxonomy
+│   ├── lld/                           # LLD v2.69 — §16 open-question register, §17 error taxonomy
 │   ├── swagger/                       # Generated REST contract (make swag) — not hand-authored
 │   ├── architecture/                  # Standalone Mermaid diagrams
 │   ├── observability/                 # Observability standard implementation, generated metric-registry.md, migration.md, runbooks.md
@@ -807,6 +807,7 @@ Reads (I-8 hot path, list endpoints, I-15) have **no** synchronous cross-service
 | **AuthZ Enrichment** | I-8, I-14 | Hot-path full membership projection (p50 ≤ 15 ms); authoritative MFA-freshness read for step-up gate |
 | **Billing** | I-11 (same handler as P-27), I-18 | Seat-usage pre-check before a seat-reduction plan change; SSO-downgrade guard before committing a plan change (CD-20) |
 | **Entitlements Service** | I-17 | Tenant plan context (`plan`, `status`, `licensed_seats`, `feature_flags`, `residency_mode`, `trial_ends_at`) for re-deriving effective entitlement set after billing/tenant events; `feature_flags[]` merged with plan baseline by commercial-entitlements; O-4 triggers `TenantSettingChanged` → `tenant-entitlements-q` → Recompute (CD-13) |
+| **LLM Workers** (`llm-workers`, principal `llm-system`) | I-8 | Re-read a principal's memberships before each section, with no user request in hand (LLD rev 2.69); `llmSystemAllowedRoutes` limits it to I-8 |
 | **LLM Ingestion Service** | I-9 | Tenant default locale for prompt assembly |
 | **Workflow Service** | I-13, I-19 | Validate-and-emit on tender assignee override — persists nothing here; assignee eligibility read (default assignees at publish, overrides, reassignment, delegation reroute) |
 | **Tender ACL Service** | I-15 | Grant-time membership-existence check (replaces composite FK lost across DB split) |
@@ -884,7 +885,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, extending the serv
 | [`.claude/request-flows.md`](.claude/request-flows.md) | Provisioning, delegate-impact resolution, invite→accept, concurrency, GDPR |
 | [`.claude/operations.md`](.claude/operations.md) | Security, observability, configuration, CI/CD, dependency degradation matrix |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Detailed architecture narrative with diagrams |
-| [`docs/lld/iam-lld-org-membership-service.md`](docs/lld/iam-lld-org-membership-service.md) | Full LLD v2.68 — §16 open-question register, §17 error taxonomy, §19 migration strategy |
+| [`docs/lld/iam-lld-org-membership-service.md`](docs/lld/iam-lld-org-membership-service.md) | Full LLD v2.69 — §16 open-question register, §17 error taxonomy, §19 migration strategy |
 | [`docs/observability/`](docs/observability/README.md) | Observability standard implementation: identity, tiers, CI enforcement, SLOs; generated [metric inventory](docs/observability/metric-registry.md); [renamed metrics](docs/observability/migration.md); [alert runbooks](docs/observability/runbooks.md) |
 | [`docs/runbook-schema-registry.md`](docs/runbook-schema-registry.md) | Schema-governance operator runbook |
 | [`docs/runbook-outbox-dead-letter.md`](docs/runbook-outbox-dead-letter.md) | Inspecting and reprocessing `outbox_dead_letters` |

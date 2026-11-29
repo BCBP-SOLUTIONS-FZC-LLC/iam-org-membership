@@ -95,6 +95,26 @@ spec:
           protocol: TCP
     {{- end }}
 
+    # LLM Workers (llmWorkersCaller) — the llm-workers pods only, never the
+    # whole llm-workers namespace. L4 only: the Istio AuthorizationPolicy,
+    # where enabled, limits them to GET */memberships, and
+    # llmSystemAllowedRoutes limits the llm-system principal to I-8.
+    {{- if .Values.llmWorkersCaller.enabled }}
+    {{- if not .Values.llmWorkersCaller.podSelector }}
+    {{- fail "llmWorkersCaller.podSelector is required: an empty selector would admit every pod in the llm-workers namespace." }}
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.llmWorkersCaller.namespaceSelector | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.llmWorkersCaller.podSelector | nindent 14 }}
+      ports:
+        - port: {{ .Values.service.port }}
+          protocol: TCP
+    {{- end }}
+
     # Signup BFF (signupBffCaller) — the bff-signup pods only, never the whole
     # bff namespace (BFF-1). L4 only: the Istio AuthorizationPolicy, where
     # enabled, limits them to POST /api/v1/internal/tenants (I-1).

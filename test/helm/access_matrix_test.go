@@ -11,12 +11,14 @@
 //   - Istio AuthorizationPolicy (L7): exactly one ALLOW policy whose rules are
 //     the namespace rule [iam, gateway, observability] (no path limit), the
 //     workflow-app namespace rule (POST */assignee-override, GET */exists,
-//     */eligibility) and three principal rules — Billing (GET */seat-usage,
+//     */eligibility), the tender-management rule (GET */departments) and four
+//     principal rules — Billing (GET */seat-usage,
 //     */plan-change-check, notPaths /api/v1/tenants/*), Entitlements (GET
-//     */plan-context) and the Signup BFF (POST /api/v1/internal/tenants and
-//     /api/v1/internal/trial-eligibility, GET /api/v1/public/tenants/resolve).
-//     Nothing else.
-//   - NetworkPolicy (L4): the billing, commercial and bff namespaces are
+//     */plan-context), the Signup BFF (POST /api/v1/internal/tenants and
+//     /api/v1/internal/trial-eligibility, GET /api/v1/public/tenants/resolve)
+//     and the LLM Workers (GET */memberships, notPaths /api/v1/tenants/* —
+//     I-8, LLD rev 2.69). Nothing else.
+//   - NetworkPolicy (L4): the billing, commercial, bff and llm-workers namespaces are
 //     admitted only together with their caller's pod labels, on the API port
 //     only; no rule admits them (or every namespace) by namespace alone.
 //     commercial is admitted for exactly two labels — the Entitlements server
@@ -26,7 +28,8 @@
 // The app layer (L7 inside the service) is pinned separately by
 // TestCommercialSystemAllowedRoutes_StableKeys
 // (internal/adapter/inbound/http/middleware_cd19_test.go): the
-// commercial-system principal may reach I-11, I-17 and I-18 only.
+// commercial-system principal may reach I-11, I-17 and I-18 only; by
+// TestLlmSystemAllowedRoutes_StableKeys, the llm-system principal I-8 only.
 //
 // Run: make helm-access-check (or go test -tags=helm ./test/helm/...).
 // Requires the helm binary on PATH; CI installs it in helm-check.sh.
@@ -82,6 +85,10 @@ var wantPrincipals = map[string][]op{
 		{Methods: []string{"GET"}, Paths: []string{"/api/v1/public/tenants/resolve"}},
 		{Methods: []string{"POST"}, Paths: []string{"/api/v1/internal/tenants", "/api/v1/internal/trial-eligibility"}},
 	},
+	// LLM Workers — I-8 only (LLD rev 2.69).
+	trustDomain + "/ns/llm-workers/sa/llm-workers": {
+		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
+	},
 }
 
 // The workflow-app namespace rule — path-limited.
@@ -103,9 +110,10 @@ var wantExistingCallerNamespaces = []string{"gateway", "iam", "observability"}
 // the pod labels (app.kubernetes.io/name) each may carry. Every listed label
 // must be admitted, and no other.
 var podScopedNamespaces = map[string][]string{
-	"billing":    {"commercial-billing"},
-	"commercial": {"commercial-entitlements", "commercial-entitlements-reconciler"},
-	"bff":        {"bff-signup"},
+	"billing":     {"commercial-billing"},
+	"commercial":  {"commercial-entitlements", "commercial-entitlements-reconciler"},
+	"bff":         {"bff-signup"},
+	"llm-workers": {"llm-workers"},
 }
 
 func TestAccessMatrix_Staging(t *testing.T) { checkAccessMatrix(t, "values-staging.yaml") }
@@ -200,7 +208,7 @@ func checkAuthorizationPolicy(t *testing.T, overlay string, ap map[string]any) {
 					t.Errorf("[%s] existing-callers rule must carry no `to` (it mirrors the base NetworkPolicy), got %v", overlay, ops)
 				}
 			default:
-				t.Errorf("[%s] rule %d admits namespaces %v — only %v (unrestricted), [workflow-app] and [tender-management] (path-limited) are allowed",
+				t.Errorf("[%s] rule %d admits namespaces %v — only %v (unrestricted), [workflow-app], and [tender-management] (path-limited) are allowed",
 					overlay, i, namespaces, wantExistingCallerNamespaces)
 			}
 		default:

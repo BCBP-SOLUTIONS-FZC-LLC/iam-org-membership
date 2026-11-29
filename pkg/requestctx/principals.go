@@ -16,6 +16,12 @@ const (
 	// routes listed in commercialSystemAllowedRoutes (CD-19).
 	CommercialSystemPrincipal = "commercial-system"
 
+	// LlmSystemPrincipal is the reserved role string for the LLM domain's
+	// system callers (the llm-workers Temporal workers, which re-read a
+	// principal's memberships with no user request in hand). Accepted ONLY
+	// on the routes listed in llmSystemAllowedRoutes (I-8, LLD rev 2.69).
+	LlmSystemPrincipal = "llm-system"
+
 	// IamSystemSentinelUUID is the fixed UUID that parseBridgedIdentity maps
 	// the "iam-system" user-id string to. uuid.Nil in Go; documented as the
 	// cross-repo contract in internal_handler.go (GAP-TAC-OM-15 / DLG-OM-GAP-004).
@@ -25,8 +31,17 @@ const (
 	// commercial-system principal. Chosen outside the iam-system range (a1…)
 	// so the two identities are distinguishable in logs and audit entries.
 	CommercialSystemSentinelUUID = "00000000-0000-0000-0000-0000000000c1"
+
+	// LlmSystemSentinelUUID is the fixed UUID assigned to the llm-system
+	// principal, outside the a1 (iam-system) and c1 (commercial-system)
+	// values so all three are distinguishable in logs and audit entries.
+	LlmSystemSentinelUUID = "00000000-0000-0000-0000-0000000000d1"
 )
 
 // CommercialSystemUUID is the sentinel UUID for commercial-system callers,
 // exported so domain/service code can guard against it being enrolled as a member.
 var CommercialSystemUUID = uuid.MustParse(CommercialSystemSentinelUUID)
+
+// LlmSystemUUID is the sentinel UUID for llm-system callers, exported so
+// domain/service code can guard against it being enrolled as a member.
+var LlmSystemUUID = uuid.MustParse(LlmSystemSentinelUUID)

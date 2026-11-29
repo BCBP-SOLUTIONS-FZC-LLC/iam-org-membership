@@ -69,6 +69,12 @@ func (rc *RequestContext) IsCommercialSystem() bool {
 	return rc.HasRole(CommercialSystemPrincipal)
 }
 
+// IsLlmSystem reports whether the caller is the llm-system principal (the
+// llm-workers service identity, LLD rev 2.69). Accepted only on I-8.
+func (rc *RequestContext) IsLlmSystem() bool {
+	return rc.HasRole(LlmSystemPrincipal)
+}
+
 type requestIDKey struct{}
 
 // WithRequestID returns ctx carrying the request's correlation ID

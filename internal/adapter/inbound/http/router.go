@@ -476,6 +476,8 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	// primary defence; RequireInternalCaller is application-layer
 	// defence-in-depth. commercial-system (CD-19) is additionally accepted on
 	// I-11/I-17/I-18 only — see commercialSystemAllowedRoutes in middleware.go.
+	// llm-system (llm-workers, LLD rev 2.69) is accepted on I-8 only — see
+	// llmSystemAllowedRoutes.
 	internal := v1.Group("/internal", RequireInternalCaller())
 	internal.POST("/tenants", internalH.ProvisionTenant)             // I-1
 	internal.GET("/users/:id/memberships", internalH.GetMemberships) // I-8 HOT PATH (:id is the user; tenant from ?tenant_id=)
