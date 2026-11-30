@@ -23,9 +23,9 @@ commercialCallers:
 # Tender Service — I-20 GET */departments (CD-19, TND-OM-P3).
 tenderCaller:
   enabled: true
-  namespace: tender-management
+  namespace: tender-app
   namespaceSelector:
-    kubernetes.io/metadata.name: tender-management
+    kubernetes.io/metadata.name: tender-app
   podSelector: {}
 
 # LLM Workers — I-8 GET */memberships only (LLD rev 2.69). Admits only the

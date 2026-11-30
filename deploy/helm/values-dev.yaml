@@ -18,6 +18,15 @@ commercialCallers:
       - gateway                # Ingress controller / Envoy Gateway data plane
       - observability          # Prometheus scrape (port 9090 only — enforced at L3 by metricsIngress)
 
+# Tender Service — I-20 GET /api/v1/internal/tenants/:id/departments (CD-19,
+# TND-OM-P3). No Istio in dev; NetworkPolicy is the sole L3/L4 gate.
+tenderCaller:
+  enabled: true
+  namespace: tender-app
+  namespaceSelector:
+    kubernetes.io/metadata.name: tender-app
+  podSelector: {}
+
 # LLM Workers — I-8 (LLD rev 2.69). No Istio in dev, so the NetworkPolicy is
 # the only network gate: it admits only pods labelled
 # app.kubernetes.io/name: llm-workers in llm-workers (see values.yaml), and
