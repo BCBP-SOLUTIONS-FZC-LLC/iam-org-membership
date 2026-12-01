@@ -26,13 +26,13 @@ commercialCallers:
 # Tender Service — I-20 GET */departments with notPaths /api/v1/tenants/*
 # (CD-19, TND-OM-P3). Enabled in staging and prod so the access-matrix CI
 # test (make helm-access-check) validates the Istio rule is correctly rendered
-# and path-restricted. The tender-management namespace must exist in the cluster
+# and path-restricted. The tender-app namespace must exist in the cluster
 # and have Istio sidecar injection before this rule takes effect.
 tenderCaller:
   enabled: true
-  namespace: tender-management
+  namespace: tender-app
   namespaceSelector:
-    kubernetes.io/metadata.name: tender-management
+    kubernetes.io/metadata.name: tender-app
   podSelector: {}
 
 # LLM Workers — I-8 GET */memberships only (LLD rev 2.69). Admits only the
@@ -40,4 +40,9 @@ tenderCaller:
 # app.kubernetes.io/name: llm-workers (NetworkPolicy) — see values.yaml. The
 # namespace needs Istio sidecar injection before this takes effect.
 llmWorkersCaller:
+  enabled: true
+
+# LLM API — I-8. Admitted by SPIFFE principal (Istio) and pod label
+# (NetworkPolicy). Shares tender-app with the Tender Service.
+llmApiCaller:
   enabled: true

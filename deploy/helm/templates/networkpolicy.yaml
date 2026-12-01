@@ -115,6 +115,26 @@ spec:
           protocol: TCP
     {{- end }}
 
+    # LLM API (llmApiCaller) — the llm-retrieval-generation pods only in
+    # tender-app. Shares the namespace with the Tender Service so both selectors
+    # are required. L4 only: Istio AuthorizationPolicy (where enabled) restricts
+    # to GET */memberships; app layer limits llm-system to I-8.
+    {{- if .Values.llmApiCaller.enabled }}
+    {{- if not .Values.llmApiCaller.podSelector }}
+    {{- fail "llmApiCaller.podSelector is required: an empty selector would admit every pod in tender-app (which is shared with the Tender Service)." }}
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.llmApiCaller.namespaceSelector | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.llmApiCaller.podSelector | nindent 14 }}
+      ports:
+        - port: {{ .Values.service.port }}
+          protocol: TCP
+    {{- end }}
+
     # Signup BFF (signupBffCaller) — the bff-signup pods only, never the whole
     # bff namespace (BFF-1). L4 only: the Istio AuthorizationPolicy, where
     # enabled, limits them to POST /api/v1/internal/tenants (I-1).

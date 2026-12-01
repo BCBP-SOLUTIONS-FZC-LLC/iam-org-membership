@@ -11,7 +11,7 @@
 //   - Istio AuthorizationPolicy (L7): exactly one ALLOW policy whose rules are
 //     the namespace rule [iam, gateway, observability] (no path limit), the
 //     workflow-app namespace rule (POST */assignee-override, GET */exists,
-//     */eligibility), the tender-management rule (GET */departments) and four
+//     */eligibility), the tender-app rule (GET */departments) and four
 //     principal rules — Billing (GET */seat-usage,
 //     */plan-change-check, notPaths /api/v1/tenants/*), Entitlements (GET
 //     */plan-context), the Signup BFF (POST /api/v1/internal/tenants and
@@ -89,6 +89,10 @@ var wantPrincipals = map[string][]op{
 	trustDomain + "/ns/llm-workers/sa/llm-workers": {
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
 	},
+	// LLM API (Retrieval & Generation) — I-8 only. Shares tender-app with Tender Service.
+	trustDomain + "/ns/tender-app/sa/llm-retrieval-generation": {
+		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
+	},
 }
 
 // The workflow-app namespace rule — path-limited.
@@ -97,7 +101,7 @@ var wantWorkflowOps = []op{
 	{Methods: []string{"POST"}, Paths: []string{"*/assignee-override"}},
 }
 
-// The tender-management namespace rule — I-20 GET */departments only, with
+// The tender-app namespace rule — I-20 GET */departments only, with
 // notPaths excluding the public P-3 route (/api/v1/tenants/*).
 var wantTenderOps = []op{
 	{Methods: []string{"GET"}, Paths: []string{"*/departments"}, NotPaths: []string{"/api/v1/tenants/*"}},
@@ -197,9 +201,9 @@ func checkAuthorizationPolicy(t *testing.T, overlay string, ap map[string]any) {
 					t.Errorf("[%s] workflow-app appears in more than one rule", overlay)
 				}
 				gotWorkflow = ops
-			case reflect.DeepEqual(namespaces, []string{"tender-management"}):
+			case reflect.DeepEqual(namespaces, []string{"tender-app"}):
 				if gotTender != nil {
-					t.Errorf("[%s] tender-management appears in more than one rule", overlay)
+					t.Errorf("[%s] tender-app appears in more than one rule", overlay)
 				}
 				gotTender = ops
 			case reflect.DeepEqual(namespaces, wantExistingCallerNamespaces):
@@ -208,7 +212,7 @@ func checkAuthorizationPolicy(t *testing.T, overlay string, ap map[string]any) {
 					t.Errorf("[%s] existing-callers rule must carry no `to` (it mirrors the base NetworkPolicy), got %v", overlay, ops)
 				}
 			default:
-				t.Errorf("[%s] rule %d admits namespaces %v — only %v (unrestricted), [workflow-app], and [tender-management] (path-limited) are allowed",
+				t.Errorf("[%s] rule %d admits namespaces %v — only %v (unrestricted), [workflow-app], and [tender-app] (path-limited) are allowed",
 					overlay, i, namespaces, wantExistingCallerNamespaces)
 			}
 		default:
@@ -222,14 +226,14 @@ func checkAuthorizationPolicy(t *testing.T, overlay string, ap map[string]any) {
 	if !reflect.DeepEqual(gotWorkflow, wantWorkflowOps) {
 		t.Errorf("[%s] workflow-app operations:\n got  %+v\n want %+v", overlay, gotWorkflow, wantWorkflowOps)
 	}
-	// tenderCaller.enabled=true in staging/prod overlays renders the tender-management rule.
+	// tenderCaller.enabled=true in staging/prod overlays renders the tender-app rule.
 	// Assert it is present AND correctly path-restricted (GET */departments, notPaths /api/v1/tenants/*).
 	// If gotTender is nil the overlay does not enable tenderCaller — which is now a test failure
 	// for staging/prod (both overlays set tenderCaller.enabled=true).
 	if gotTender == nil {
-		t.Errorf("[%s] tender-management rule is missing — tenderCaller.enabled must be true in staging/prod overlays", overlay)
+		t.Errorf("[%s] tender-app rule is missing — tenderCaller.enabled must be true in staging/prod overlays", overlay)
 	} else if !reflect.DeepEqual(gotTender, wantTenderOps) {
-		t.Errorf("[%s] tender-management operations:\n got  %+v\n want %+v", overlay, gotTender, wantTenderOps)
+		t.Errorf("[%s] tender-app operations:\n got  %+v\n want %+v", overlay, gotTender, wantTenderOps)
 	}
 	for p, want := range wantPrincipals {
 		got, ok := gotPrincipals[p]

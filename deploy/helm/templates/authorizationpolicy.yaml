@@ -1,4 +1,4 @@
-{{- if and .Values.commercialCallers.istio.enabled (or .Values.commercialCallers.enabled .Values.workflowCallers.enabled .Values.signupBffCaller.enabled .Values.tenderCaller.enabled .Values.llmWorkersCaller.enabled) }}
+{{- if and .Values.commercialCallers.istio.enabled (or .Values.commercialCallers.enabled .Values.workflowCallers.enabled .Values.signupBffCaller.enabled .Values.tenderCaller.enabled .Values.llmWorkersCaller.enabled .Values.llmApiCaller.enabled) }}
 {{- if not .Values.commercialCallers.istio.existingCallerNamespaces }}
 {{- fail "commercialCallers.istio.existingCallerNamespaces is required when the Istio AuthorizationPolicy renders: it is an ALLOW policy, so every caller not listed (gateway, same-namespace IAM services, monitoring) would be denied." }}
 {{- end }}
@@ -143,6 +143,22 @@ spec:
         - source:
             principals:
               - "{{ .Values.commercialCallers.istio.trustDomain }}/ns/{{ .Values.llmWorkersCaller.namespace }}/sa/{{ .Values.llmWorkersCaller.serviceAccountName }}"
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["*/memberships"]
+            notPaths: ["/api/v1/tenants/*"]
+    {{- end }}
+    {{- if .Values.llmApiCaller.enabled }}
+    # LLM API (llm-retrieval-generation SA in tender-app) — I-8 GET */memberships
+    # only. Admitted by principal (SA), not namespace: tender-app is shared with
+    # the Tender Service so a namespace rule would over-grant. notPaths keeps
+    # /api/v1/tenants/* out; app-layer llmSystemAllowedRoutes limits llm-system
+    # to I-8 as a second gate.
+    - from:
+        - source:
+            principals:
+              - "{{ .Values.commercialCallers.istio.trustDomain }}/ns/{{ .Values.llmApiCaller.namespace }}/sa/{{ .Values.llmApiCaller.serviceAccountName }}"
       to:
         - operation:
             methods: ["GET"]
