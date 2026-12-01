@@ -6,6 +6,10 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed (2026-12-01 — floci-ui bumped to 0.9.0)
+
+- **`docker-compose.yml` floci-ui image updated from `0.5.0` → `0.9.0`.** Key improvements in this release: region switcher in the AWS console (#451); SES inbox now shows newest emails first (#529); activity log decodes resource names correctly (#518, #528); S3 bucket creation respects the console's active region (#519); delete actions now require confirmation (#504, #507); keyboard navigation and accessibility fixes across the console (#501, #502, #509, #511, #513, #514, #516); JSON editor styling restored (#515); query keys scoped by account and region (#523). No service code, schema, event or Helm change.
+
 ### Added (2026-11-29 — LLM Workers admitted on I-8 as `llm-system`, LLD rev 2.69)
 
 - **New `llm-system` principal, I-8 only.** The `llm-workers` Temporal workers re-read a principal's memberships before each section with no user request (LLM Workers gap IA-3). They send `x-user-id: llm-system`, `x-tenant-roles: llm-system`, `x-tenant-id: <tenant>` and `?tenant_id=<tenant>`. `RequireInternalCaller` admits the principal on `GET /api/v1/internal/users/:id/memberships` only (`llmSystemAllowedRoutes`) and answers 403 elsewhere; `RejectSystemPrincipal` refuses it on tenant-facing and operator routes. Its sentinel UUID `00000000-0000-0000-0000-0000000000d1` is reserved, so it can never be enrolled as a member.
