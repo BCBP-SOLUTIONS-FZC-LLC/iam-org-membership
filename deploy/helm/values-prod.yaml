@@ -34,3 +34,8 @@ tenderCaller:
 # namespace needs Istio sidecar injection before this takes effect.
 llmWorkersCaller:
   enabled: true
+
+# LLM API — I-8. Admitted by SPIFFE principal (Istio) and pod label
+# (NetworkPolicy). Shares tender-app with the Tender Service.
+llmApiCaller:
+  enabled: true

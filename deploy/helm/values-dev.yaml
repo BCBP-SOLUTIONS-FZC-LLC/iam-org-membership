@@ -33,3 +33,8 @@ tenderCaller:
 # llmSystemAllowedRoutes limits the llm-system principal to I-8.
 llmWorkersCaller:
   enabled: true
+
+# LLM API — I-8. No Istio in dev; NetworkPolicy is the only gate. Shares
+# tender-app with the Tender Service: admitted only by pod label (not namespace).
+llmApiCaller:
+  enabled: true

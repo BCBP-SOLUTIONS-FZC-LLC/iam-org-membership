@@ -89,6 +89,10 @@ var wantPrincipals = map[string][]op{
 	trustDomain + "/ns/llm-workers/sa/llm-workers": {
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
 	},
+	// LLM API (Retrieval & Generation) — I-8 only. Shares tender-app with Tender Service.
+	trustDomain + "/ns/tender-app/sa/llm-retrieval-generation": {
+		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
+	},
 }
 
 // The workflow-app namespace rule — path-limited.
