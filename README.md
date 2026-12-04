@@ -45,7 +45,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 
 ## API overview
 
-**42 active endpoints** across four route prefixes (`/api/v1/*` — including the caller-self `/api/v1/me/*` — `/api/v1/internal/*`, `/api/v1/operator/*`, `/api/v1/public/*`). Source of truth: `internal/adapter/inbound/http/router.go`; the generated REST contract is `docs/swagger/swagger.yaml` (`make swag`), not hand-authored. Retired route IDs (below) are fully unregistered — not `410 Gone` — and never reused.
+**45 active endpoints** across four route prefixes (`/api/v1/*` — including the caller-self `/api/v1/me/*` — `/api/v1/internal/*`, `/api/v1/operator/*`, `/api/v1/public/*`). Source of truth: `internal/adapter/inbound/http/router.go`; the generated REST contract is `docs/swagger/swagger.yaml` (`make swag`), not hand-authored. Retired route IDs (below) are fully unregistered — not `410 Gone` — and never reused.
 
 **Middleware chain:** a 1 MB body cap, then `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`) and `NormalizeAuthErrors` (adds this service's `code` — `missing_identity_headers`/`ambiguous_identity_headers`/`invalid_request_context` — to gincommon's own 401/400 bodies) on every route; the protected `/api/v1` group adds `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → `GUCBridgeMiddleware` (binds `app.tenant_id` transaction-locally, RLS-6) → `RequireJSONContentType`. The service trusts gateway-injected headers (`x-user-id`, `x-tenant-id`, `x-tenant-roles`) under mesh mTLS — no JWT parsing.
 
@@ -103,12 +103,15 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 
 *Retired, never reused:* I-6/I-7 (quotas → Usage & Metering), I-12 (tender-ACL check → Tender ACL Service).
 
-### Operator routes (2) — `/api/v1/operator/*`, `platform_operator` only
+### Operator routes (5) — `/api/v1/operator/*`, `platform_operator` only
 
 | # | Method & Path | Purpose |
 |---|---|---|
 | O-4 | `PATCH /operator/tenants/:id/feature-flags` | Full-replacement of a tenant's feature-flag override delta |
 | O-7 | `POST /operator/tenants/:id/reassign-owner` | Recover an ownerless tenant; grants `tenant_owner` to an existing active member |
+| O-8 | `GET /operator/tenants` | List/search tenants for the operator console (`status`, `plan`, `ownerless=true`, `q`, cursor); cross-tenant via the BYPASSRLS pool, nil-UUID `x-tenant-id` |
+| O-9 | `GET /operator/tenants/:id/feature-flags` | Read a tenant's feature-flag override delta and the `record_version` O-4 requires |
+| O-10 | `GET /operator/tenants/:id/members` | List a tenant's active members (`user_id`, `roles`; no names, those live in User Profile) |
 
 *Retired, never reused:* O-1/2/3/5/6 (department/plan catalog admin → Catalog Service).
 

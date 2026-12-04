@@ -61,6 +61,7 @@ iam-org-membership/
 │   │       ├── role_label_service.go
 │   │       ├── provisioning_service.go # I-1 TrialSignup, slug/locale validation, I-5 cascade (ownerless counter after commit)
 │   │       ├── operator_service.go
+│   │       ├── operator_query_service.go # O-8/O-9/O-10 operator-console reads (O-8 over port.OperatorTenantReader on the sysPool)
 │   │       ├── authz_service.go        # I-8 hot path; depends on port.AuthZRepository, not *pgcommon.Pool — the four-table join itself lives in the postgres adapter, this owns TR-7/PLAN-6 composition
 │   │       ├── catalog_service.go      # (ADR-0007) Read-through + stale-if-error cache over CatalogAdminClient — NOT a table owner
 │   │       ├── group_mapping_service.go # client-side resolve over GroupMappingClient — NOT a table owner, fails open
@@ -79,6 +80,7 @@ iam-org-membership/
 │       │   │   ├── role_label_handler.go
 │       │   │   ├── invitation_handler.go # invite lifecycle (P-6/P-30/P-31)
 │       │   │   ├── operator_handler.go
+│       │   │   ├── operator_query_handler.go # O-8/O-9/O-10; pagination.go = shared limit/cursor parsing (P-4, O-8, O-10)
 │       │   │   ├── internal_handler.go # I-1..I-16, incl. I-15 GET .../members/:user_id/exists (grant-time check for Delegation/Tender-ACL services) and I-16 GET /subscription-lapses (RP-C3 bulk read)
 │       │   │   ├── public_handler.go   # PUB-1 GET /api/v1/public/tenants/resolve — the one unauthenticated route; registered by registerPublicRoutes on the engine, outside the protected group (PUBRES-1)
 │       │   │   ├── middleware.go       # GUCBridgeMiddleware, NormalizeAuthErrors, RequireActiveTenant/Membership, RequireOperatorRole/SystemRole, HandleError (DomainError/pg error → status + code)

@@ -689,6 +689,10 @@ func main() {
 	// IDs never reused.
 	invitationH := httpadapter.NewInvitationHandler(invitationSvc)
 	operatorH := httpadapter.NewOperatorHandler(operatorSvc)
+	// O-8 is cross-tenant: its reader is bound to sysPool (BYPASSRLS); O-9/O-10
+	// use the RLS-scoped repos with the path tenant bound, as O-4/O-7 do.
+	operatorQuerySvc := service.NewOperatorQueryService(sysTenantRepo, tenantRepo, membershipRepo, tenantRoleRepo)
+	operatorQueryH := httpadapter.NewOperatorQueryHandler(operatorQuerySvc)
 	publicH := httpadapter.NewPublicHandler(tenantResolutionSvc)
 	meH := httpadapter.NewMeHandler(service.NewSessionContextService(authzSvc, tenantSvc).WithSubscriptionGraceDays(subscriptionGraceDays))
 	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, subscriptionLapseSvc, deptMemSvc, deptSvc)
@@ -723,6 +727,7 @@ func main() {
 		RoleLabelHandler:      roleLabelH,
 		InvitationHandler:     invitationH,
 		OperatorHandler:       operatorH,
+		OperatorQueryHandler:  operatorQueryH,
 		InternalHandler:       internalH,
 		MeHandler:             meH,
 		PublicHandler:         publicH,

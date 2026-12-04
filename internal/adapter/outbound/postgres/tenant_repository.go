@@ -25,6 +25,7 @@ type TenantRepository struct {
 }
 
 var _ port.TenantRepository = (*TenantRepository)(nil)
+var _ port.OperatorTenantReader = (*TenantRepository)(nil)
 
 func NewTenantRepository(pool *pgcommon.Pool) *TenantRepository {
 	return &TenantRepository{pool: pool}
@@ -264,6 +265,73 @@ func (r *TenantRepository) ListSubscriptionLapses(ctx context.Context, graceDays
 		return nil, err
 	}
 	return out, nil
+}
+
+// ListTenantsForOperator is O-8. Cross-tenant — must be called against a
+// BYPASSRLS-bound repository instance (sysPool), never the RLS-scoped app
+// pool; see port.OperatorTenantReader. Every filter is a bound parameter; the
+// substring match escapes LIKE wildcards so "%" and "_" are literal.
+func (r *TenantRepository) ListTenantsForOperator(ctx context.Context, f domain.OperatorTenantListFilter, cursor *domain.OperatorTenantListCursor, limit int) (*domain.OperatorTenantListPage, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	conds := []string{"deleted_at IS NULL"}
+	var args []any
+	next := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	if f.Status != "" {
+		conds = append(conds, "status = "+next(string(f.Status))+"::subscription_status")
+	}
+	if f.Plan != "" {
+		conds = append(conds, "plan::text = "+next(string(f.Plan)))
+	}
+	if f.OwnerlessOnly {
+		conds = append(conds, "ownerless_since IS NOT NULL")
+	}
+	if f.Query != "" {
+		p := next("%" + escapeLike(f.Query) + "%")
+		conds = append(conds, "(slug ILIKE "+p+" OR name ILIKE "+p+")")
+	}
+	if cursor != nil {
+		conds = append(conds, "(created_at, id) > ("+next(cursor.CreatedAt)+", "+next(cursor.ID)+")")
+	}
+	query := `SELECT ` + tenantSelectColumns + ` FROM tenants WHERE ` + strings.Join(conds, " AND ") +
+		` ORDER BY created_at ASC, id ASC LIMIT ` + next(limit+1)
+
+	var out []domain.Tenant
+	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			t, scanErr := scanTenant(rows)
+			if scanErr != nil {
+				return scanErr
+			}
+			out = append(out, *t)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	page := &domain.OperatorTenantListPage{}
+	if len(out) > limit {
+		last := out[limit-1]
+		page.NextCursor = &domain.OperatorTenantListCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+		out = out[:limit]
+	}
+	page.Items = out
+	return page, nil
+}
+
+// escapeLike makes s literal inside an ILIKE pattern (default escape character "\").
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 // ResolveByIdentifier implements PUB-1 (LLD §5.4). One statement for both

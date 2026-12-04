@@ -120,6 +120,9 @@
 |---|---|---|
 | O-4 | `PATCH /tenants/:id/feature-flags` | Full-replacement of override delta (§16 A18). Allow-list validated; scalars only. Publishes `TenantSettingChanged` on `iam.tenant.events` atomically in the write tx (OP-6/EVT-10); `commercial-entitlements`'s `tenant-entitlements-q` consumer receives this and triggers a Recompute to pick up the updated effective feature set via I-17 `feature_flags[]`. |
 | O-7 | `POST /tenants/:id/reassign-owner` | Recover ownerless tenant — grant `tenant_owner` to existing active member; clear `ownerless_since` (§16 A39, TM-12/T-13). Only path to resolve TM-12 escalation |
+| O-8 | `GET /operator/tenants` | Operator-console list/search of tenants (`status`, `plan`, `ownerless=true`, `q`, `limit`, `cursor`); `{items:[{id,slug,name,plan,status,ownerless_since,created_at}], next_cursor}`. Cross-tenant: read via the BYPASSRLS sysPool (`port.OperatorTenantReader`); no path tenant, so the gateway sends the nil-UUID `x-tenant-id`. Read-only (rev 2.71). |
+| O-9 | `GET /operator/tenants/:id/feature-flags` | Read the override delta O-4 replaces: `{tenant_id, feature_flags, record_version, updated_at}`. Path tenant bound as RLS tenant. Read-only (rev 2.71). |
+| O-10 | `GET /operator/tenants/:id/members` | Active members only, `{items:[{user_id, roles}], next_cursor}` (P-4 keyset cursor); no display data (User Profile's batch lookup is tenant-scoped). Read-only (rev 2.71). |
 
 ### Public, unauthenticated routes (`/api/v1/public/*`)
 
@@ -138,7 +141,7 @@ Per `gincommon.ErrorResponse` `{code, message, request_id, trace_id, details}`. 
 | Code | Meaning | Triggers |
 |---|---|---|
 | 200 / 201 / 202 / 204 | Success | 202 = P-6 invite staged |
-| 400 | Validation | `invalid_uuid`, `invalid_locale`, `invalid_slug`, `invalid_role_level`, `invalid_role` (incl. `member`, TR-7), `invalid_limit`, `invalid_cursor`, `invalid_identifier` (PUB-1 — empty or > 254 chars), `unknown_feature_flag` (O-4 allow-list), `invalid_feature_value` (non-scalar, PLAN-6(d)), `invalid_mfa_freshness_seconds` (T-10) |
+| 400 | Validation | `invalid_uuid`, `invalid_locale`, `invalid_slug`, `invalid_role_level`, `invalid_role` (incl. `member`, TR-7), `invalid_limit`, `invalid_cursor`, `invalid_status_filter`/`invalid_plan_filter`/`invalid_ownerless_filter`/`invalid_query` (O-8), `invalid_identifier` (PUB-1 — empty or > 254 chars), `unknown_feature_flag` (O-4 allow-list), `invalid_feature_value` (non-scalar, PLAN-6(d)), `invalid_mfa_freshness_seconds` (T-10) |
 | 400 | `invalid_request_context` (gincommon's ContextMiddleware rejected the identity context; added by `NormalizeAuthErrors`) |
 | 401 | `missing_identity_headers`, `ambiguous_identity_headers` (an identity header sent more than once) |
 | 403 | `insufficient_role`, `member_suspended` (caller's membership suspended — `RequireActiveMembership` + P-35, rev 2.58), `cannot_remove_owner`, `service_account_not_grantable` (AUTH-9 — P-6/I-3 invite/register, P-10/P-28 role-grant target resolves to a service-account principal) |
