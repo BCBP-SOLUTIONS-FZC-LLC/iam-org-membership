@@ -2,7 +2,7 @@
 
 This document describes the internal structure, dependency rules, and runtime data flows of `iam-org-membership`.
 
-`iam-org-membership` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership`, Go 1.26.11) deployed as a containerised microservice (HPA 2–8 replicas), refining **IAM HLD v1.41 §5.6** (LLD v2.69, `docs/lld/iam-lld-org-membership-service.md`; where LLD and HLD disagree, HLD is authoritative). It owns the **organizational layer** of the IAM platform — tenants, department activation, tenant/department memberships, tenant-level role grants, and the invite→accept staging flow — and is the source of truth AuthZ Enrichment reads on **I-8** (`GET /api/v1/internal/users/:id/memberships`), the hottest path in the system, hit on every authenticated request (SLO 15 ms p99 hit / 30 ms p99 miss). It ships as **three binaries from one image**: `cmd/server` (the full HTTP surface — public/internal/operator — plus three inbound SQS consumers, the transactional outbox runner, the platform-audit outbox runner and five metric-exporter goroutines), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 8 CronJobs) and `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job, then exits).
+`iam-org-membership` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership`, Go 1.26.11) deployed as a containerised microservice (HPA 2–8 replicas), refining **IAM HLD v1.41 §5.6** (LLD v2.71, `docs/lld/iam-lld-org-membership-service.md`; where LLD and HLD disagree, HLD is authoritative). It owns the **organizational layer** of the IAM platform — tenants, department activation, tenant/department memberships, tenant-level role grants, and the invite→accept staging flow — and is the source of truth AuthZ Enrichment reads on **I-8** (`GET /api/v1/internal/users/:id/memberships`), the hottest path in the system, hit on every authenticated request (SLO 15 ms p99 hit / 30 ms p99 miss). It ships as **three binaries from one image**: `cmd/server` (the full HTTP surface — public/internal/operator — plus three inbound SQS consumers, the transactional outbox runner, the platform-audit outbox runner and five metric-exporter goroutines), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 8 CronJobs) and `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job, then exits).
 
 This repo is mid-way through a **service decomposition** (ADR-0007 + ADR-0008): departments/plans catalog ownership moved to Catalog / Admin Config Service, SAML group→dept/role mapping moved to Group Mapping / JIT Config Service, tender ACL overlays moved to Tender ACL Service, and delegation grants + OOO coordination moved to Delegation Service. This repo — "Core" — is what's left after all four extractions; the removal has already landed on this branch (pre-production, no staged expand/contract needed).
 
@@ -27,7 +27,7 @@ graph TD
     end
 
     subgraph adapters_in["Inbound Adapters  —  internal/adapter/inbound/"]
-        http_h["http/\nTenantHandler · DepartmentHandler · DeptMembershipHandler\nMembershipHandler (DELETE pre-check; P-26 removal-resolution;\n  P-6/P-30/P-31 invite lifecycle; P-27 seat-usage; P-34 reset-mfa)\nRoleLabelHandler · InvitationHandler · OperatorHandler · InternalHandler\nPublicHandler (PUB-1, no auth — registerPublicRoutes, outside the protected group)\nrouter.go · middleware.go (NormalizeAuthErrors, GUCBridgeMiddleware, HandleError)\ndto.go · docs.go / asyncapi.go (serves embedded api/asyncapi.yaml)"]
+        http_h["http/\nTenantHandler · DepartmentHandler · DeptMembershipHandler\nMembershipHandler (DELETE pre-check; P-26 removal-resolution;\n  P-6/P-30/P-31 invite lifecycle; P-27 seat-usage; P-34 reset-mfa)\nRoleLabelHandler · InvitationHandler · OperatorHandler · OperatorQueryHandler (O-8..O-10) · InternalHandler\nPublicHandler (PUB-1, no auth — registerPublicRoutes, outside the protected group)\nrouter.go · middleware.go (NormalizeAuthErrors, GUCBridgeMiddleware, HandleError)\ndto.go · docs.go / asyncapi.go (serves embedded api/asyncapi.yaml)"]
         sqspipeline["sqspipeline/\nNewConsumer + EnvForQueue (platform-events consumer, events.GlueDecodeCodec,\n  events.WithDLQForwarding; SQS_MAX_RECEIVE_COUNT 4 · DRAIN 15s · HANDLER 20s)\nHandler: DLQ router → consumer span → validateConsumed → Handle\nRequireDLQ (missing RedrivePolicy is fatal at startup)"]
         consumer["consumer/\nMembershipEventConsumer + CatalogConsumer (depend on ports only)\ntenant-orgm-q ← iam.tenant.events (RP lifecycle)\nbilling-orgm-q ← billing.events (Billing lifecycle)\ncatalog-orgm-q ← iam-catalog-admin (Department/PlanCatalogChanged — cache invalidation, CACHE-11)\nEVT-14 recency guard · EVT-15 future-time clamp\nEVT-16 TenantStateChanged relay (§16 A61)\ndedup.go processOnce/ackUnknown over port.Inbox — claim first, same tx as the projection"]
     end
@@ -178,6 +178,7 @@ graph LR
     invitation_svc(["core/service — InvitationService\n(§8.10 Invite/Accept)"])
     provisioning_svc(["core/service — ProvisioningService\n(§8.1 trial signup, I-1)"])
     operator_svc(["core/service — OperatorService (O-4/O-7)"])
+    operator_query_svc(["core/service — OperatorQueryService (O-8/O-9/O-10)"])
     authz_svc(["core/service — AuthZService (I-8)"])
     catalog_svc(["core/service — CatalogService\n(client-side read-through, not table owner)"])
     gm_svc(["core/service — GroupMappingService\n(client-side resolve, not table owner)"])
@@ -216,6 +217,7 @@ graph LR
     main        --> invitation_svc
     main        --> provisioning_svc
     main        --> operator_svc
+    main        --> operator_query_svc
     main        --> authz_svc
     main        --> catalog_svc
     main        --> gm_svc
@@ -243,6 +245,7 @@ graph LR
     http_h      --> invitation_svc
     http_h      --> provisioning_svc
     http_h      --> operator_svc
+    http_h      --> operator_query_svc
     http_h      --> authz_svc
     http_h      --> gm_svc
     http_h      --> lapse_svc
@@ -284,6 +287,8 @@ graph LR
     provisioning_svc --> metrics
     operator_svc --> port
     operator_svc --> domain
+    operator_query_svc --> port
+    operator_query_svc --> domain
     authz_svc   --> port
     authz_svc   --> domain
     catalog_svc --> port
@@ -1393,7 +1398,7 @@ graph LR
         claude[".claude/CLAUDE.md + siblings\narchitecture.md · database-schema.md\napi-caching-events.md · request-flows.md · operations.md"]
         readme["README.md\nmental model · API/event overview · onboarding"]
         asyncapi_yaml["api/asyncapi.yaml\nAsyncAPI — iam.membership.events + iam.tenant.events"]
-        lld["docs/lld/iam-lld-org-membership-service.md\nLLD v2.69"]
+        lld["docs/lld/iam-lld-org-membership-service.md\nLLD v2.71"]
         obsdocs["docs/observability/\nmetric-registry.md (generated) · migration.md · runbooks.md"]
     end
 

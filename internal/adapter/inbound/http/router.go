@@ -73,6 +73,8 @@ type RouterConfig struct {
 	// MeHandler serves /api/v1/me/* (P-35, the caller's own session
 	// context). Optional: left nil, no /me route is registered.
 	MeHandler *MeHandler
+	// OperatorQueryHandler serves the operator console reads O-8..O-10.
+	OperatorQueryHandler *OperatorQueryHandler
 	// PublicHandler serves /api/v1/public/* (PUB-1). Optional: left nil,
 	// no public route is registered.
 	PublicHandler *PublicHandler
@@ -470,6 +472,14 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	op := v1.Group("/operator", RejectSystemPrincipal(), RequireOperatorRole())
 	op.PATCH("/tenants/:id/feature-flags", operatorH.SetFeatureFlags) // O-4
 	op.POST("/tenants/:id/reassign-owner", operatorH.ReassignOwner)   // O-7
+	// Operator console reads (rev 2.71): O-8 list/search tenants (cross-
+	// tenant, sysPool, no path tenant), O-9 read one tenant's flag overrides,
+	// O-10 list one tenant's active members (both bind the path tenant).
+	if operatorQueryH := cfg.OperatorQueryHandler; operatorQueryH != nil {
+		op.GET("/tenants", operatorQueryH.ListTenants)                       // O-8
+		op.GET("/tenants/:id/feature-flags", operatorQueryH.GetFeatureFlags) // O-9
+		op.GET("/tenants/:id/members", operatorQueryH.ListMembers)           // O-10
+	}
 
 	// Internal /api/v1/internal/* routes — mTLS + iam-system role (RLS-5,
 	// IAPI-2, AUTH-5). NetworkPolicy + Istio AuthorizationPolicy are the

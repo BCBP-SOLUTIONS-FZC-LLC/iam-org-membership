@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
-	"strconv"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
@@ -49,36 +48,18 @@ func (h *MembershipHandler) List(c *gin.Context) {
 		HandleError(c, err)
 		return
 	}
-	limit := 50
-	if s, exists := c.GetQuery("limit"); exists {
-		n, err := strconv.Atoi(s)
-		// LLD §17 invalid_limit / PAGE-4: limit must be in [1, 100].
-		if err != nil || n <= 0 || n > 100 {
-			HandleError(c, domain.NewError(domain.ErrValidation, "invalid limit").
-				WithDetails(map[string]any{"code": "invalid_limit"}))
-			return
-		}
-		limit = n
+	limit, err := parseLimitParam(c)
+	if err != nil {
+		HandleError(c, err)
+		return
 	}
 	var cursor *domain.MembershipListCursor
-	if raw := c.Query("cursor"); raw != "" {
-		if len(raw) > 512 {
-			HandleError(c, domain.NewError(domain.ErrValidation, "invalid cursor").
-				WithDetails(map[string]any{"code": "invalid_cursor"}))
-			return
-		}
-		decoded, err := base64.URLEncoding.DecodeString(raw)
-		if err != nil {
-			HandleError(c, domain.NewError(domain.ErrValidation, "invalid cursor").
-				WithDetails(map[string]any{"code": "invalid_cursor"}))
-			return
-		}
-		cursor = &domain.MembershipListCursor{}
-		if err := json.Unmarshal(decoded, cursor); err != nil {
-			HandleError(c, domain.NewError(domain.ErrValidation, "invalid cursor").
-				WithDetails(map[string]any{"code": "invalid_cursor"}))
-			return
-		}
+	var cur domain.MembershipListCursor
+	if ok, err := decodeCursorParam(c, &cur); err != nil {
+		HandleError(c, err)
+		return
+	} else if ok {
+		cursor = &cur
 	}
 	page, err := h.svc.List(c.Request.Context(), tenantID, cursor, limit)
 	if err != nil {

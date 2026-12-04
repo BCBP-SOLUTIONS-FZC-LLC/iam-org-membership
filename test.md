@@ -634,6 +634,34 @@ curl -sS -w "\nHTTP %{http_code}\n" -X POST \
 - `422 invalid_owner_candidate` — replacement isn't an active member
 - `409 tenant_offboarded` — cannot rescue a soft-deleted tenant
 
+### GET /api/v1/operator/tenants — O-8: List and search tenants
+
+```bash
+curl -sS -w "\nHTTP %{http_code}\n" \
+  -H "x-user-id: $ALICE" -H "x-tenant-id: 00000000-0000-0000-0000-000000000000" -H "x-tenant-roles: platform_operator" \
+  "$BASE/api/v1/operator/tenants?ownerless=true&q=acme&limit=20"
+```
+**Response:** `200 OK` `{items:[{id,slug,name,plan,status,ownerless_since,created_at}], next_cursor?}`. No path tenant, so `x-tenant-id` is the nil UUID. Cross-tenant (needs `SYSTEM_DATABASE_URL`, otherwise RLS narrows it).
+**Errors:** `400 invalid_status_filter | invalid_plan_filter | invalid_ownerless_filter | invalid_query | invalid_limit | invalid_cursor`.
+
+### GET /api/v1/operator/tenants/{id}/feature-flags — O-9: Read the override delta
+
+```bash
+curl -sS -w "\nHTTP %{http_code}\n" \
+  -H "x-user-id: $ALICE" -H "x-tenant-id: $TENANT_A" -H "x-tenant-roles: platform_operator" \
+  "$BASE/api/v1/operator/tenants/$TENANT_A/feature-flags"
+```
+**Response:** `200 OK` `{tenant_id, feature_flags, record_version, updated_at}`; send `record_version` back on O-4. **Errors:** `404 tenant_not_found`.
+
+### GET /api/v1/operator/tenants/{id}/members — O-10: List active members
+
+```bash
+curl -sS -w "\nHTTP %{http_code}\n" \
+  -H "x-user-id: $ALICE" -H "x-tenant-id: $TENANT_A" -H "x-tenant-roles: platform_operator" \
+  "$BASE/api/v1/operator/tenants/$TENANT_A/members?limit=50"
+```
+**Response:** `200 OK` `{items:[{user_id,roles}], next_cursor?}`, active members only, no names. **Errors:** `404 tenant_not_found`, `400 invalid_limit | invalid_cursor`.
+
 ---
 
 ## Consumed inbound events (for context — not curl-testable)
