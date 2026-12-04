@@ -251,3 +251,35 @@ func TestOperatorQuery_ListActiveMembers_Errors(t *testing.T) {
 	_, err = oqSvc(nil, &oqTenants{tenant: &domain.Tenant{}}, &oqMembers{rows: rows}, &oqRoles{err: errors.New("roles")}).ListActiveMembers(ctx, uuid.New(), nil, 5)
 	assert.EqualError(t, err, "roles")
 }
+
+func TestOperatorQuery_ListTenants_AcceptedBoundaries(t *testing.T) {
+	exact := make([]byte, operatorQueryMaxLen)
+	for i := range exact {
+		exact[i] = 'a'
+	}
+	for _, st := range []domain.SubscriptionStatus{"", domain.StatusTrial, domain.StatusActive, domain.StatusPastDue,
+		domain.StatusCancelled, domain.StatusSuspended, domain.StatusTrialExpired, domain.StatusOffboarded} {
+		r := &oqReader{page: &domain.OperatorTenantListPage{}}
+		_, err := oqSvc(r, nil, nil, nil).ListTenants(context.Background(), domain.OperatorTenantListFilter{Status: st, Plan: "a-b_9", Query: string(exact)}, nil, 1)
+		require.NoError(t, err, string(st))
+	}
+}
+
+func TestOperatorQuery_ListTenants_RejectsBadPlanShapes(t *testing.T) {
+	for _, p := range []domain.TenantPlan{"Pro", "pro plan", "pro;drop", "", domain.TenantPlan(make([]byte, 33))} {
+		if p == "" {
+			continue
+		}
+		_, err := oqSvc(&oqReader{}, nil, nil, nil).ListTenants(context.Background(), domain.OperatorTenantListFilter{Plan: p}, nil, 1)
+		assert.ErrorIs(t, err, domain.ErrValidation, string(p))
+	}
+}
+
+func TestOperatorQuery_ListActiveMembers_ExactlyLimitNoCursor(t *testing.T) {
+	rows := oqRows(domain.MembershipActive, domain.MembershipActive)
+	s := oqSvc(nil, &oqTenants{tenant: &domain.Tenant{}}, &oqMembers{rows: rows}, &oqRoles{})
+	p, err := s.ListActiveMembers(context.Background(), uuid.New(), nil, 2)
+	require.NoError(t, err)
+	assert.Len(t, p.Items, 2)
+	assert.Nil(t, p.NextCursor)
+}

@@ -150,3 +150,202 @@ func TestOperatorQuery_O9_O10_ScopedToPathTenant(t *testing.T) {
 	_, err = svc.GetFeatureFlags(octx, otherID)
 	assert.ErrorIs(t, err, domain.ErrTenantNotFound)
 }
+
+func TestOperatorQuery_O8_KeysetStableWithEqualCreatedAt(t *testing.T) {
+	t.Parallel()
+	fx := buildTestFixtures(t)
+	ctx := context.Background()
+	reader := pgadapter.NewTenantRepository(fx.sysPool)
+	const n = 7
+	for i := 0; i < n; i++ {
+		seedTenant(t, ctx, fx.rawPool, uniqSlug("eq"))
+	}
+	// Force one identical created_at on every row: only the id tiebreak orders them.
+	_, err := fx.rawPool.Exec(ctx, `UPDATE tenants SET created_at = '2026-01-01T00:00:00Z'`)
+	require.NoError(t, err)
+
+	var seen []uuid.UUID
+	var cur *domain.OperatorTenantListCursor
+	for pages := 0; pages < 10; pages++ {
+		p, err := reader.ListTenantsForOperator(ctx, domain.OperatorTenantListFilter{}, cur, 3)
+		require.NoError(t, err)
+		for _, it := range p.Items {
+			seen = append(seen, it.ID)
+		}
+		if p.NextCursor == nil {
+			break
+		}
+		cur = p.NextCursor
+	}
+	require.Len(t, seen, n, "no row skipped or repeated across pages")
+	uniq := map[uuid.UUID]bool{}
+	for _, id := range seen {
+		uniq[id] = true
+	}
+	assert.Len(t, uniq, n)
+	for i := 1; i < len(seen); i++ {
+		assert.Less(t, seen[i-1].String(), seen[i].String(), "id is the tiebreak")
+	}
+}
+
+func TestOperatorQuery_O8_CombinedFiltersAndSoftDelete(t *testing.T) {
+	t.Parallel()
+	fx := buildTestFixtures(t)
+	ctx := context.Background()
+	reader := pgadapter.NewTenantRepository(fx.sysPool)
+	a := seedPaidTenant(t, ctx, fx.rawPool, "cmb-acme-one")
+	b := seedPaidTenant(t, ctx, fx.rawPool, "cmb-acme-two")
+	c := seedTenant(t, ctx, fx.rawPool, "cmb-acme-three")
+	_, err := fx.rawPool.Exec(ctx, `UPDATE tenants SET plan='pro' WHERE id = ANY($1)`, []uuid.UUID{a, b})
+	require.NoError(t, err)
+	_, err = fx.rawPool.Exec(ctx, `UPDATE tenants SET ownerless_since = now() WHERE id = ANY($1)`, []uuid.UUID{b, c})
+	require.NoError(t, err)
+	// Soft-deleted row that would otherwise match every filter.
+	_, err = fx.rawPool.Exec(ctx, `UPDATE tenants SET deleted_at = now() WHERE id = $1`, a)
+	require.NoError(t, err)
+
+	page, err := reader.ListTenantsForOperator(ctx, domain.OperatorTenantListFilter{
+		Status: domain.StatusActive, Plan: domain.PlanPro, OwnerlessOnly: true, Query: "ACME",
+	}, nil, 50)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cmb-acme-two"}, oqSlugs(page.Items))
+
+	page, err = reader.ListTenantsForOperator(ctx, domain.OperatorTenantListFilter{Query: "acme"}, nil, 50)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"cmb-acme-two", "cmb-acme-three"}, oqSlugs(page.Items), "soft-deleted excluded")
+
+	// q matches the name too, not only the slug.
+	_, err = fx.rawPool.Exec(ctx, `UPDATE tenants SET name = 'Zeta Holdings' WHERE id = $1`, c)
+	require.NoError(t, err)
+	page, err = reader.ListTenantsForOperator(ctx, domain.OperatorTenantListFilter{Query: "zeta hold"}, nil, 50)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cmb-acme-three"}, oqSlugs(page.Items))
+
+	// Backslash is literal.
+	page, err = reader.ListTenantsForOperator(ctx, domain.OperatorTenantListFilter{Query: `\`}, nil, 50)
+	require.NoError(t, err)
+	assert.Empty(t, page.Items)
+}
+
+// Dev fallback: with SYSTEM_DATABASE_URL unset main.go reuses the app DSN for
+// the "sysPool", so the reader is RLS-filtered. O-8 then lists only the
+// tenant bound in the GUC (and nothing when none is bound), never an error.
+func TestOperatorQuery_O8_DevFallbackAppPoolIsRLSFiltered(t *testing.T) {
+	t.Parallel()
+	fx := buildTestFixtures(t)
+	ctx := context.Background()
+	a := seedTenant(t, ctx, fx.rawPool, "dev-a")
+	seedTenant(t, ctx, fx.rawPool, "dev-b")
+	fallback := pgadapter.NewTenantRepository(fx.appPool)
+
+	p, err := fallback.ListTenantsForOperator(withSystemAndTenant(ctx, a), domain.OperatorTenantListFilter{}, nil, 50)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dev-a"}, oqSlugs(p.Items))
+
+	p, err = fallback.ListTenantsForOperator(withSystemAndTenant(ctx, uuid.Nil), domain.OperatorTenantListFilter{}, nil, 50)
+	require.NoError(t, err)
+	assert.Empty(t, p.Items, "nil tenant sentinel binds no row under RLS")
+
+	// The real BYPASSRLS pool, with the same nil-tenant context, sees both.
+	full, err := pgadapter.NewTenantRepository(fx.sysPool).ListTenantsForOperator(withSystemAndTenant(ctx, uuid.Nil), domain.OperatorTenantListFilter{}, nil, 50)
+	require.NoError(t, err)
+	assert.Len(t, full.Items, 2)
+}
+
+func TestOperatorQuery_O10_RealRepoFillBudgetAndCursor(t *testing.T) {
+	t.Parallel()
+	fx := buildTestFixtures(t)
+	ctx := context.Background()
+	svc := service.NewOperatorQueryService(pgadapter.NewTenantRepository(fx.sysPool), fx.Tenants, fx.Memberships, fx.Roles)
+	tenantID := seedTenant(t, ctx, fx.rawPool, "o10-budget")
+	// 1 active, then 12 suspended, then 1 active; limit 1 reads one row per repo page.
+	insert := func(status string, i int) uuid.UUID {
+		u := uuid.New()
+		_, err := fx.rawPool.Exec(ctx, `INSERT INTO tenant_memberships (id, tenant_id, user_id, status, created_at)
+			VALUES (gen_random_uuid(), $1, $2, $3::membership_status, '2026-01-01T00:00:00Z'::timestamptz + $4 * interval '1 minute')`, tenantID, u, status, i)
+		require.NoError(t, err)
+		return u
+	}
+	first := insert("active", 0)
+	for i := 1; i <= 12; i++ {
+		insert("suspended", i)
+	}
+	last := insert("active", 13)
+
+	tctx := withSystemAndTenant(ctx, tenantID)
+	p1, err := svc.ListActiveMembers(tctx, tenantID, nil, 1)
+	require.NoError(t, err)
+	require.Len(t, p1.Items, 1)
+	assert.Equal(t, first, p1.Items[0].UserID)
+	assert.Contains(t, p1.Items[0].Roles, domain.RoleMember)
+	require.NotNil(t, p1.NextCursor)
+
+	// Walk on: pages may be empty (budget of 10 repo pages) but each carries a
+	// cursor until the last active member is returned.
+	var got []uuid.UUID
+	cur := p1.NextCursor
+	for i := 0; i < 20 && cur != nil; i++ {
+		p, err := svc.ListActiveMembers(tctx, tenantID, cur, 1)
+		require.NoError(t, err)
+		for _, it := range p.Items {
+			got = append(got, it.UserID)
+		}
+		cur = p.NextCursor
+	}
+	assert.Equal(t, []uuid.UUID{last}, got, "the later active member is reachable across the empty stretch")
+}
+
+func TestOperatorQuery_O9_O10_CannotReadAnotherTenantUnderRLS(t *testing.T) {
+	t.Parallel()
+	fx := buildTestFixtures(t)
+	ctx := context.Background()
+	svc := service.NewOperatorQueryService(pgadapter.NewTenantRepository(fx.sysPool), fx.Tenants, fx.Memberships, fx.Roles)
+	a, _ := seedTenantWithOwner(t, ctx, fx, "rls-a")
+	b, bOwner := seedTenantWithOwner(t, ctx, fx, "rls-b")
+	_, err := fx.rawPool.Exec(ctx, `UPDATE tenants SET feature_flags = '{"sso_enabled": true}' WHERE id = $1`, b)
+	require.NoError(t, err)
+
+	// GUC bound to A; the path names B.
+	actx := withSystemAndTenant(ctx, a)
+	_, err = svc.GetFeatureFlags(actx, b)
+	assert.ErrorIs(t, err, domain.ErrTenantNotFound)
+	_, err = svc.ListActiveMembers(actx, b, nil, 50)
+	assert.ErrorIs(t, err, domain.ErrTenantNotFound)
+
+	// Bound to B (what the handler does with the path tenant): B's data, not A's.
+	bctx := withSystemAndTenant(ctx, b)
+	tn, err := svc.GetFeatureFlags(bctx, b)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"sso_enabled": true}, tn.FeatureFlags)
+	page, err := svc.ListActiveMembers(bctx, b, nil, 50)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, bOwner, page.Items[0].UserID)
+}
+
+func TestOperatorQuery_ReadOnly_NoOutboxAuditOrRowChanges(t *testing.T) {
+	t.Parallel()
+	fx := buildTestFixtures(t)
+	ctx := context.Background()
+	svc := service.NewOperatorQueryService(pgadapter.NewTenantRepository(fx.sysPool), fx.Tenants, fx.Memberships, fx.Roles)
+	tenantID, _ := seedTenantWithOwner(t, ctx, fx, "ro")
+
+	snap := func() (outbox, audit int, ver int64) {
+		require.NoError(t, fx.rawPool.QueryRow(ctx, `SELECT count(*) FROM outbox_events`).Scan(&outbox))
+		require.NoError(t, fx.rawPool.QueryRow(ctx, `SELECT count(*) FROM pending_audit_entries`).Scan(&audit))
+		require.NoError(t, fx.rawPool.QueryRow(ctx, `SELECT record_version FROM tenants WHERE id=$1`, tenantID).Scan(&ver))
+		return
+	}
+	o1, a1, v1 := snap()
+	tctx := withSystemAndTenant(ctx, tenantID)
+	_, err := svc.ListTenants(ctx, domain.OperatorTenantListFilter{}, nil, 10)
+	require.NoError(t, err)
+	_, err = svc.GetFeatureFlags(tctx, tenantID)
+	require.NoError(t, err)
+	_, err = svc.ListActiveMembers(tctx, tenantID, nil, 10)
+	require.NoError(t, err)
+	o2, a2, v2 := snap()
+	assert.Equal(t, o1, o2, "no outbox event")
+	assert.Equal(t, a1, a2, "no audit entry")
+	assert.Equal(t, v1, v2, "tenant row untouched")
+}

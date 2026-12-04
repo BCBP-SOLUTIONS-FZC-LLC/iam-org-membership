@@ -124,3 +124,87 @@ func TestOperatorConsole_ReadsRefuseTenantCallersAndUnknownTenants(t *testing.T)
 		assert.Equal(t, http.StatusNotFound, code, suffix)
 	}
 }
+
+func TestOperatorConsole_NegativeCases(t *testing.T) {
+	e := newE2EEnv(t)
+	tenantID := e.seedTenant(t, "opc-neg")
+	user := uuid.New()
+	paths := []string{"/api/v1/operator/tenants", "/api/v1/operator/tenants/" + tenantID.String() + "/feature-flags", "/api/v1/operator/tenants/" + tenantID.String() + "/members"}
+	hdr := func(u, roles, tenant string) map[string]string {
+		h := map[string]string{}
+		if u != "" {
+			h["x-user-id"] = u
+		}
+		if roles != "" {
+			h["x-tenant-roles"] = roles
+		}
+		if tenant != "" {
+			h["x-tenant-id"] = tenant
+		}
+		return h
+	}
+	cases := []struct {
+		name string
+		h    map[string]string
+		want int
+	}{
+		{"iam-system", hdr("iam-system", "iam-system", uuid.Nil.String()), 403},
+		{"commercial-system", hdr("commercial-system", "commercial-system", uuid.Nil.String()), 403},
+		{"tenant_admin", hdr(user.String(), "tenant_admin", tenantID.String()), 403},
+		{"no role", hdr(user.String(), "", tenantID.String()), 403},
+		{"no tenant header", hdr(user.String(), "platform_operator", ""), 401},
+		{"invalid tenant header", hdr(user.String(), "platform_operator", "zzz"), 401},
+		{"no identity", hdr("", "", ""), 401},
+	}
+	for _, p := range paths {
+		for _, tc := range cases {
+			code, _, _ := e.do(t, reqOpts{method: http.MethodGet, path: p, headers: tc.h})
+			assert.Equal(t, tc.want, code, tc.name+" "+p)
+		}
+		// O-8 works with the nil tenant id; the others with the path tenant.
+	}
+	code, _, _ := e.do(t, reqOpts{method: http.MethodGet, path: paths[0], headers: hdr(user.String(), "platform_operator", uuid.Nil.String())})
+	assert.Equal(t, http.StatusOK, code)
+
+	// Every 400 code on the list route.
+	for q, want := range map[string]string{
+		"limit=0": "invalid_limit", "limit=101": "invalid_limit", "cursor=%21%21": "invalid_cursor",
+		"status=gone": "invalid_status_filter", "plan=Bad%20Plan": "invalid_plan_filter", "ownerless=maybe": "invalid_ownerless_filter",
+	} {
+		code, _, body := e.do(t, reqOpts{method: http.MethodGet, path: paths[0] + "?" + q, headers: operatorHeaders(uuid.Nil)})
+		assert.Equal(t, http.StatusBadRequest, code, q)
+		var b map[string]any
+		unmarshalBody(t, body, &b)
+		assert.Equal(t, want, b["code"], q)
+	}
+	for _, s := range []string{"/members?limit=0", "/members?cursor=%21%21"} {
+		code, _, _ := e.do(t, reqOpts{method: http.MethodGet, path: "/api/v1/operator/tenants/" + tenantID.String() + s, headers: operatorHeaders(tenantID)})
+		assert.Equal(t, http.StatusBadRequest, code, s)
+	}
+	code, _, _ = e.do(t, reqOpts{method: http.MethodGet, path: "/api/v1/operator/tenants/not-a-uuid/members", headers: operatorHeaders(tenantID)})
+	assert.Equal(t, http.StatusBadRequest, code)
+
+	// Empty result sets are 200 with an empty items array.
+	code, _, body := e.do(t, reqOpts{method: http.MethodGet, path: paths[0] + "?q=nomatchatall", headers: operatorHeaders(uuid.Nil)})
+	require.Equal(t, http.StatusOK, code)
+	assert.Contains(t, string(body), `"items":[]`)
+}
+
+func TestOperatorConsole_ReadsWriteNothing(t *testing.T) {
+	e := newE2EEnv(t)
+	tenantID := e.seedTenant(t, "opc-ro")
+	e.seedOwner(t, tenantID)
+	count := func() (o, a int, v int64) {
+		require.NoError(t, e.rawPool.QueryRow(e.ctx, `SELECT count(*) FROM outbox_events`).Scan(&o))
+		require.NoError(t, e.rawPool.QueryRow(e.ctx, `SELECT count(*) FROM pending_audit_entries`).Scan(&a))
+		require.NoError(t, e.rawPool.QueryRow(e.ctx, `SELECT record_version FROM tenants WHERE id=$1`, tenantID).Scan(&v))
+		return
+	}
+	o1, a1, v1 := count()
+	for _, p := range []string{"/api/v1/operator/tenants", "/api/v1/operator/tenants/" + tenantID.String() + "/feature-flags", "/api/v1/operator/tenants/" + tenantID.String() + "/members"} {
+		code, _, _ := e.do(t, reqOpts{method: http.MethodGet, path: p, headers: operatorHeaders(tenantID)})
+		require.Equal(t, http.StatusOK, code, p)
+	}
+	o2, a2, v2 := count()
+	assert.Equal(t, []any{o1, a1, v1}, []any{o2, a2, v2})
+}

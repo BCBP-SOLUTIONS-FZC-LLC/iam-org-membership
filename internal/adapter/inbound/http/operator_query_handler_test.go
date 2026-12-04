@@ -11,6 +11,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -287,4 +289,160 @@ func TestOperatorQuery_O10_Errors(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, oqhOp(h, "/api/v1/operator/tenants/"+tid+"/members?limit=0").Code)
 	assert.Equal(t, http.StatusBadRequest, oqhOp(h, "/api/v1/operator/tenants/"+tid+"/members?cursor=%21%21").Code)
 	assert.Equal(t, http.StatusBadRequest, oqhOp(h, "/api/v1/operator/tenants/zzz/members").Code)
+}
+
+// ── Authz matrix: platform_operator only ──────────────────────────────
+
+func TestOperatorQuery_AuthzMatrix(t *testing.T) {
+	tid := uuid.NewString()
+	h := oqhRouter(&oqhReader{page: &domain.OperatorTenantListPage{}}, &oqhTenants{tenant: &domain.Tenant{}},
+		&oqhMembers{page: &domain.MembershipListPage{}}, &oqhRoles{})
+	paths := []string{"/api/v1/operator/tenants", "/api/v1/operator/tenants/" + tid + "/feature-flags", "/api/v1/operator/tenants/" + tid + "/members"}
+	user := uuid.NewString()
+	cases := []struct {
+		name, user, roles, tenant string
+		want                      int
+	}{
+		{"iam-system", "iam-system", "iam-system", uuid.Nil.String(), 403},
+		{"commercial-system", "commercial-system", "commercial-system", uuid.Nil.String(), 403},
+		{"llm-system", "llm-system", "llm-system", uuid.Nil.String(), 403},
+		{"tenant_admin", user, "tenant_admin", tid, 403},
+		{"tender_admin", user, "tender_admin", tid, 403},
+		{"member", user, "member", tid, 403},
+		{"no role header", user, "", tid, 403},
+		{"operator-like prefix", user, "platform_operator_x", tid, 403},
+		{"missing tenant id", user, "platform_operator", "", 401},
+		{"invalid tenant id", user, "platform_operator", "not-a-uuid", 401},
+		{"missing user id", "", "platform_operator", uuid.Nil.String(), 401},
+		{"invalid user id", "nope", "platform_operator", uuid.Nil.String(), 401},
+		{"operator, nil tenant", user, "platform_operator", uuid.Nil.String(), 200},
+		{"operator, path tenant", user, "platform_operator", tid, 200},
+	}
+	for _, p := range paths {
+		for _, tc := range cases {
+			w := oqhGet(h, p, tc.user, tc.roles, tc.tenant)
+			assert.Equal(t, tc.want, w.Code, "%s %s: %s", tc.name, p, w.Body.String())
+		}
+	}
+}
+
+func TestOperatorQuery_WritesAreNotRouted(t *testing.T) {
+	h := oqhRouter(nil, nil, nil, nil)
+	tid := uuid.NewString()
+	for _, p := range []string{"/api/v1/operator/tenants", "/api/v1/operator/tenants/" + tid + "/members"} {
+		for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+			req := httptest.NewRequestWithContext(context.Background(), m, p, http.NoBody)
+			req.Header.Set("x-user-id", uuid.NewString())
+			req.Header.Set("x-tenant-roles", "platform_operator")
+			req.Header.Set("x-tenant-id", uuid.Nil.String())
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			assert.Contains(t, []int{http.StatusNotFound, http.StatusMethodNotAllowed}, w.Code, m+" "+p)
+		}
+	}
+}
+
+// ── Route table ───────────────────────────────────────────────────────
+
+func TestOperatorRoutes_Table(t *testing.T) {
+	svc := service.NewOperatorQueryService(&oqhReader{}, &oqhTenants{}, &oqhMembers{}, &oqhRoles{})
+	r := NewRouter(RouterConfig{
+		GinConfig:            gincommon.Config{Domain: "iam", Environment: "test", ServiceName: "iam-org-membership"},
+		OperatorHandler:      NewOperatorHandler(nil),
+		OperatorQueryHandler: NewOperatorQueryHandler(svc),
+	})
+	var got []string
+	for _, rt := range r.engine.Routes() {
+		if len(rt.Path) >= len("/api/v1/operator/") && rt.Path[:len("/api/v1/operator/")] == "/api/v1/operator/" {
+			got = append(got, rt.Method+" "+rt.Path)
+		}
+	}
+	assert.ElementsMatch(t, []string{
+		"PATCH /api/v1/operator/tenants/:id/feature-flags", // O-4
+		"POST /api/v1/operator/tenants/:id/reassign-owner", // O-7
+		"GET /api/v1/operator/tenants",                     // O-8
+		"GET /api/v1/operator/tenants/:id/feature-flags",   // O-9
+		"GET /api/v1/operator/tenants/:id/members",         // O-10
+	}, got, "the operator surface is exactly O-4, O-7, O-8, O-9, O-10")
+}
+
+func TestOperatorRoutes_NotRegisteredWithoutHandler(t *testing.T) {
+	r := NewRouter(RouterConfig{GinConfig: gincommon.Config{Domain: "iam", Environment: "test", ServiceName: "iam-org-membership"}})
+	for _, rt := range r.engine.Routes() {
+		assert.NotEqual(t, "GET /api/v1/operator/tenants", rt.Method+" "+rt.Path)
+	}
+}
+
+// ── Read-only guarantee ───────────────────────────────────────────────
+
+type oqhForbidPublisher struct{ t *testing.T }
+
+func (p oqhForbidPublisher) Enqueue(context.Context, *domain.DomainEvent) error {
+	p.t.Error("a read-only operator route enqueued an event")
+	return nil
+}
+
+type oqhForbidAudit struct {
+	port.AuditRecorder
+	t *testing.T
+}
+
+func (a oqhForbidAudit) Record(context.Context, port.AuditEntry) error {
+	a.t.Error("a read-only operator route recorded an audit entry")
+	return nil
+}
+func (a oqhForbidAudit) RecordBatch(context.Context, []port.AuditEntry) error {
+	a.t.Error("a read-only operator route recorded audit entries")
+	return nil
+}
+
+func TestOperatorQuery_ReadOnly_NoEventsNoAudit(t *testing.T) {
+	tid := uuid.New()
+	now := time.Now()
+	mem := &oqhMembers{page: &domain.MembershipListPage{Items: []domain.MembershipListItem{
+		{Membership: domain.TenantMembership{ID: uuid.New(), UserID: uuid.New(), Status: domain.MembershipActive, CreatedAt: now}}}}}
+	svc := service.NewOperatorQueryService(&oqhReader{page: &domain.OperatorTenantListPage{}},
+		&oqhTenants{tenant: &domain.Tenant{ID: tid, RecordVersion: 2}}, mem, &oqhRoles{})
+	// The service has no cache, publisher or recorder dependency at all; the
+	// forbid-doubles in the context prove no code path reaches for them.
+	ctx := port.WithEventPublisher(context.Background(), oqhForbidPublisher{t})
+	ctx = port.WithAuditRecorder(ctx, oqhForbidAudit{t: t})
+	_, err := svc.ListTenants(ctx, domain.OperatorTenantListFilter{}, nil, 10)
+	require.NoError(t, err)
+	_, err = svc.GetFeatureFlags(ctx, tid)
+	require.NoError(t, err)
+	_, err = svc.ListActiveMembers(ctx, tid, nil, 10)
+	require.NoError(t, err)
+}
+
+// Contract: every operator route the router registers is documented in the
+// generated swagger with the same method (swag-check keeps the file fresh).
+func TestOperatorRoutes_MatchSwagger(t *testing.T) {
+	raw, err := os.ReadFile("../../../../docs/swagger/swagger.json")
+	require.NoError(t, err)
+	var doc struct {
+		Paths map[string]map[string]any `json:"paths"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+
+	svc := service.NewOperatorQueryService(&oqhReader{}, &oqhTenants{}, &oqhMembers{}, &oqhRoles{})
+	r := NewRouter(RouterConfig{
+		GinConfig:            gincommon.Config{Domain: "iam", Environment: "test", ServiceName: "iam-org-membership"},
+		OperatorHandler:      NewOperatorHandler(nil),
+		OperatorQueryHandler: NewOperatorQueryHandler(svc),
+	})
+	const prefix = "/api/v1"
+	n := 0
+	for _, rt := range r.engine.Routes() {
+		if !strings.HasPrefix(rt.Path, prefix+"/operator/") {
+			continue
+		}
+		n++
+		sp := strings.NewReplacer(":id", "{id}").Replace(strings.TrimPrefix(rt.Path, prefix))
+		ops, ok := doc.Paths[sp]
+		require.True(t, ok, "swagger lacks %s", sp)
+		assert.Contains(t, ops, strings.ToLower(rt.Method), "swagger lacks %s %s", rt.Method, sp)
+	}
+	assert.Equal(t, 5, n)
 }
