@@ -278,17 +278,13 @@ func main() {
 	// GUCProvider, PGBouncerMode forced true, pool sizing inherited from
 	// ConfigFromEnv. Tracer is wired separately so db.query spans export
 	// through gincommon's TracerProvider.
-	sysDSN := pgadapter.SystemDSNFromEnv()
-	sysCfg := pgadapter.SystemPoolConfig(sysDSN, log)
-	sysCfg.Tracer = gincommon.NewSpanTracer(cfg.ServiceName)
-	sysPool, err := pgcommon.NewPool(context.Background(), sysCfg)
+	sysPool, haveSysPool, err := connectSystemPool(context.Background(), dsn, log, func(c *pgcommon.Config) {
+		c.Tracer = gincommon.NewSpanTracer(cfg.ServiceName)
+	})
 	if err != nil {
 		panic(fmt.Sprintf("connect sysPool: %v", err))
 	}
 	defer sysPool.Close()
-	if sysDSN == dsn {
-		log.Warn("SYSTEM_DATABASE_URL not set — sysPool reuses app DSN; cross-tenant queries will be RLS-filtered", nil)
-	}
 
 	ctx, cancelBackground := context.WithCancel(context.Background())
 	defer cancelBackground()
@@ -378,7 +374,7 @@ func main() {
 	// P-2/P-6/P-31 enqueue their AL-5 entries into pending_audit_entries on
 	// the business transaction (txRunner injects the recorder, like the
 	// event publisher); the runner below delivers them to iam-audit-log.
-	auditRunner, auditRecorder := buildAudit(ctx, pool, sysPool, sysDSN != dsn, log)
+	auditRunner, auditRecorder := buildAudit(ctx, pool, sysPool, haveSysPool, log)
 	txRunner.WithAuditRecorder(auditRecorder)
 
 	// Two-topic RoutingPublisher — wraps SNS publishers per topic, each
@@ -689,10 +685,8 @@ func main() {
 	// IDs never reused.
 	invitationH := httpadapter.NewInvitationHandler(invitationSvc)
 	operatorH := httpadapter.NewOperatorHandler(operatorSvc)
-	// O-8 is cross-tenant: its reader is bound to sysPool (BYPASSRLS); O-9/O-10
-	// use the RLS-scoped repos with the path tenant bound, as O-4/O-7 do.
-	operatorQuerySvc := service.NewOperatorQueryService(sysTenantRepo, tenantRepo, membershipRepo, tenantRoleRepo)
-	operatorQueryH := httpadapter.NewOperatorQueryHandler(operatorQuerySvc)
+	// O-8 is cross-tenant: its reader is bound to sysPool (operator_wiring.go).
+	operatorQueryH := newOperatorQueryHandler(sysPool, tenantRepo, membershipRepo, tenantRoleRepo)
 	publicH := httpadapter.NewPublicHandler(tenantResolutionSvc)
 	meH := httpadapter.NewMeHandler(service.NewSessionContextService(authzSvc, tenantSvc).WithSubscriptionGraceDays(subscriptionGraceDays))
 	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, subscriptionLapseSvc, deptMemSvc, deptSvc)
