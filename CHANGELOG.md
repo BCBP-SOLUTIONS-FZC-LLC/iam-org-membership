@@ -6,6 +6,12 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed (2026-12-05 - dependency and image refresh)
+
+- **Go dependencies** updated to the latest releases (`go get -u ./...`, `go mod tidy`); build, vet, lint and tests pass. Swagger and generated docs regenerated where the new versions changed their output.
+- **Docker images** in `docker-compose.yml`, test containers, workflows and READMEs moved to the latest tags. PostgreSQL stays on `postgres:19-alpine` in every file. Postgres 18+ keeps its data under `/var/lib/postgresql`, so compose volume mounts use that path.
+- No route, event or contract change.
+
 ### Changed (2026-12-05 — Notification presents `notification-system` instead of `iam-system`, LLD rev 2.74)
 
 - **New `notification-system` principal** (Notification reply to IAM §5, accepted). `x-user-id` / `x-tenant-roles: notification-system` maps to sentinel UUID `…00e1` (`requestctx.NotificationSystemUUID`), reserved so it can never be enrolled as a member.

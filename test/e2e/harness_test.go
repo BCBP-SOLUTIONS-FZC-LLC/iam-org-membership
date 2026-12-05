@@ -196,7 +196,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 func setupE2EDB(t *testing.T, ctx context.Context) (*pgcommon.Pool, *dbseed.Pool, *pgcommon.Pool) {
 	t.Helper()
 	pgContainer, err := tcpostgres.Run(ctx,
-		"postgres:17-alpine",
+		"postgres:19-alpine",
 		tcpostgres.WithDatabase("org_membership"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("testpassword"),

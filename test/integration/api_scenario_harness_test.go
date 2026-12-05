@@ -249,7 +249,7 @@ func newAPITestEnv(t *testing.T) *apiTestEnv {
 	ctx := context.Background()
 
 	// ── Postgres testcontainer ─────────────────────────────────────────
-	pgC, err := tcpostgres.Run(ctx, "postgres:17-alpine",
+	pgC, err := tcpostgres.Run(ctx, "postgres:19-alpine",
 		tcpostgres.WithDatabase("org_membership"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("testpassword"),

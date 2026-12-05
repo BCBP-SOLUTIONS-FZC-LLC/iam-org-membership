@@ -76,7 +76,7 @@ func setupTestDBWithAppConfig(t testing.TB, adjustApp func(*pgcommon.Config)) (*
 	var err error
 	for attempt := 1; attempt <= maxContainerAttempts; attempt++ {
 		pgContainer, err = tcpostgres.Run(ctx,
-			"postgres:17-alpine",
+			"postgres:19-alpine",
 			tcpostgres.WithDatabase("org_membership"),
 			tcpostgres.WithUsername("postgres"),
 			tcpostgres.WithPassword("testpassword"),
