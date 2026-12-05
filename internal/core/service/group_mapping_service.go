@@ -270,7 +270,7 @@ func (s *GroupMappingService) AssignFromGroups(ctx context.Context, tenantID, us
 	if s.cache != nil {
 		// CACHE-7: JIT may grant depts/levels/roles — evict the user's I-8
 		// projection too, not only the tenant list projections.
-		_ = s.cache.Delete(ctx, cacheKeyMembers(tenantID, 50), cacheKeySeatUsage(tenantID), cacheKeyMemberships(tenantID, userID))
+		_ = s.cache.Delete(ctx, cacheKeyMembers(tenantID, 50), cacheKeyRoster(tenantID), cacheKeySeatUsage(tenantID), cacheKeyMemberships(tenantID, userID))
 	}
 	return res, nil
 }

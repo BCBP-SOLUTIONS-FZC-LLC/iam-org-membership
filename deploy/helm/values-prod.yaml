@@ -39,3 +39,8 @@ llmWorkersCaller:
 # (NetworkPolicy). Shares tender-app with the Tender Service.
 llmApiCaller:
   enabled: true
+
+# Notification router — C-IAM-5, I-17, I-9, I-8. Admitted by SPIFFE principal
+# (Istio) and pod label (NetworkPolicy).
+notificationCallers:
+  enabled: true

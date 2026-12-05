@@ -97,3 +97,11 @@ var (
 	_ = cacheKeyDeptMembers
 	_ = cacheKeySeatUsage
 )
+
+// cacheKeyRoster builds om:roster:{tenant} — the C-IAM-5 member roster (active
+// members with their elevated roles and department ids), one entry per tenant
+// so a single DEL retires every filter/page combination. Evicted with
+// om:members on every membership, tenant-role and dept-membership write.
+func cacheKeyRoster(tenantID uuid.UUID) string {
+	return fmt.Sprintf("om:roster:%s", tenantID)
+}

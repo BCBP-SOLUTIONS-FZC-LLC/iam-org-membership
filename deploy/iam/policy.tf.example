@@ -71,6 +71,12 @@ resource "aws_iam_policy" "iam_org_membership" {
     membership_schema_arn_prefix = "arn:aws:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:schema/${aws_glue_registry.iam_membership_events.registry_name}"
     tenant_schema_arn_prefix     = "arn:aws:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:schema/${aws_glue_registry.iam_tenant_events.registry_name}"
 
+    # Tenant logo bucket (P-36/P-37, LLD rev 2.73): presigned PUT, HEAD (needs
+    # s3:GetObject) and delete of a replaced logo, scoped to the branding prefix.
+    # The bucket's default SSE-KMS key must also allow this role kms:GenerateDataKey
+    # and kms:Decrypt (the presigned PUT asks for aws:kms).
+    branding_bucket_arn = aws_s3_bucket.tenant_logos.arn
+
     aws_region     = data.aws_region.current.name
     aws_account_id = data.aws_caller_identity.current.account_id
   })

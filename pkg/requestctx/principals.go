@@ -22,6 +22,12 @@ const (
 	// on the routes listed in llmSystemAllowedRoutes (I-8, LLD rev 2.69).
 	LlmSystemPrincipal = "llm-system"
 
+	// NotificationSystemPrincipal is the reserved role string for the
+	// Notification router (own principal, not iam-system; Notification reply
+	// to IAM §5, LLD rev 2.74). Accepted ONLY on the routes listed in
+	// notificationSystemAllowedRoutes (I-21, I-17, I-9, I-8).
+	NotificationSystemPrincipal = "notification-system"
+
 	// IamSystemSentinelUUID is the fixed UUID that parseBridgedIdentity maps
 	// the "iam-system" user-id string to. uuid.Nil in Go; documented as the
 	// cross-repo contract in internal_handler.go (GAP-TAC-OM-15 / DLG-OM-GAP-004).
@@ -36,6 +42,11 @@ const (
 	// principal, outside the a1 (iam-system) and c1 (commercial-system)
 	// values so all three are distinguishable in logs and audit entries.
 	LlmSystemSentinelUUID = "00000000-0000-0000-0000-0000000000d1"
+
+	// NotificationSystemSentinelUUID is the fixed UUID assigned to the
+	// notification-system principal, outside the a1/c1/d1 values so all four
+	// are distinguishable in logs and audit entries.
+	NotificationSystemSentinelUUID = "00000000-0000-0000-0000-0000000000e1"
 )
 
 // CommercialSystemUUID is the sentinel UUID for commercial-system callers,
@@ -45,3 +56,7 @@ var CommercialSystemUUID = uuid.MustParse(CommercialSystemSentinelUUID)
 // LlmSystemUUID is the sentinel UUID for llm-system callers, exported so
 // domain/service code can guard against it being enrolled as a member.
 var LlmSystemUUID = uuid.MustParse(LlmSystemSentinelUUID)
+
+// NotificationSystemUUID is the sentinel UUID for notification-system callers,
+// exported so domain/service code can guard against it being enrolled as a member.
+var NotificationSystemUUID = uuid.MustParse(NotificationSystemSentinelUUID)

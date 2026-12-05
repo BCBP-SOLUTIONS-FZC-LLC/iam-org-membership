@@ -73,8 +73,13 @@ type RouterConfig struct {
 	// MeHandler serves /api/v1/me/* (P-35, the caller's own session
 	// context). Optional: left nil, no /me route is registered.
 	MeHandler *MeHandler
+	// BrandingHandler serves the tenant logo upload (P-36, P-37). Optional:
+	// left nil, no branding route is registered.
+	BrandingHandler *BrandingHandler
 	// OperatorQueryHandler serves the operator console reads O-8..O-10.
 	OperatorQueryHandler *OperatorQueryHandler
+	// TenantRosterHandler serves C-IAM-5 (GET /internal/tenants/:id/members).
+	TenantRosterHandler *TenantRosterHandler
 	// PublicHandler serves /api/v1/public/* (PUB-1). Optional: left nil,
 	// no public route is registered.
 	PublicHandler *PublicHandler
@@ -410,6 +415,13 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	// Tenant — P-1, P-2
 	tenants.GET("", tenantH.Get)
 	tenants.PATCH("", tenantH.Patch)
+	// Tenant logo — P-36 presign, P-37 confirm (tenant_owner/tenant_admin;
+	// plan custom_branding). Optional so a router built without the
+	// branding service simply omits the routes.
+	if brandingH := cfg.BrandingHandler; brandingH != nil {
+		tenants.POST("/branding/logo/presign", brandingH.PresignLogo) // P-36
+		tenants.POST("/branding/logo/confirm", brandingH.ConfirmLogo) // P-37
+	}
 
 	// Departments (tenant-scoped) — P-3, P-24, P-25
 	tenants.GET("/departments", deptH.List)
@@ -488,6 +500,8 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	// I-11/I-17/I-18 only — see commercialSystemAllowedRoutes in middleware.go.
 	// llm-system (llm-workers, LLD rev 2.69) is accepted on I-8 only — see
 	// llmSystemAllowedRoutes.
+	// notification-system (Notification router, LLD rev 2.74) is accepted on
+	// I-21/I-17/I-9/I-8 only — see notificationSystemAllowedRoutes.
 	internal := v1.Group("/internal", RequireInternalCaller())
 	internal.POST("/tenants", internalH.ProvisionTenant)             // I-1
 	internal.GET("/users/:id/memberships", internalH.GetMemberships) // I-8 HOT PATH (:id is the user; tenant from ?tenant_id=)
@@ -530,6 +544,12 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	// I-20 — Tender Service department-name lookup (TND-OM-P3). Mirrors P-3
 	// but accepts iam-system so no forwarded user session is required.
 	tenantScoped.GET("/departments", internalH.ListDepartments) // I-20
+	// C-IAM-5 — active member ids by tenant role or department, for the
+	// Notification router (Notification hand-off §3). Optional so a router
+	// built without the roster service simply omits the route.
+	if rosterH := cfg.TenantRosterHandler; rosterH != nil {
+		tenantScoped.GET("/members", rosterH.ListMembers) // C-IAM-5
+	}
 }
 
 // prewarmTenantPathMismatch zero-initialises the mismatch counter for every

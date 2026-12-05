@@ -567,6 +567,7 @@ func gdprWipeCacheKeys(tenantID uuid.UUID) []string {
 		fmt.Sprintf("om:locale:%s", tenantID),
 		fmt.Sprintf("om:roles:%s", tenantID),
 		fmt.Sprintf("om:seat_usage:%s", tenantID),
+		fmt.Sprintf("om:roster:%s", tenantID),     // C-IAM-5 roster
 		fmt.Sprintf("om:members:%s:50", tenantID), // CACHE-10: only limit=50 page-1 is ever cached
 		fmt.Sprintf("om:grm:%s", tenantID),
 		fmt.Sprintf("om:grm:stale:%s", tenantID),

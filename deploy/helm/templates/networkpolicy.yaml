@@ -135,6 +135,27 @@ spec:
           protocol: TCP
     {{- end }}
 
+    # Notification (notificationCallers) — the notification-router pods only,
+    # never the whole notification namespace. L4 only: the Istio
+    # AuthorizationPolicy, where enabled, limits them to GET on C-IAM-5, I-17,
+    # I-9 and I-8; the app layer (notificationSystemAllowedRoutes) admits the
+    # notification-system principal on the same four routes only.
+    {{- if .Values.notificationCallers.enabled }}
+    {{- if not .Values.notificationCallers.podSelector }}
+    {{- fail "notificationCallers.podSelector is required: an empty selector would admit every pod in the notification namespace (notification-api and notification-dispatcher must get nothing)." }}
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.notificationCallers.namespaceSelector | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.notificationCallers.podSelector | nindent 14 }}
+      ports:
+        - port: {{ .Values.service.port }}
+          protocol: TCP
+    {{- end }}
+
     # Signup BFF (signupBffCaller) — the bff-signup pods only, never the whole
     # bff namespace (BFF-1). L4 only: the Istio AuthorizationPolicy, where
     # enabled, limits them to POST /api/v1/internal/tenants (I-1).
@@ -204,7 +225,7 @@ spec:
           protocol: TCP
 
     # Allow HTTPS to AWS regional endpoints (SNS, SQS, Glue Schema Registry,
-    # CloudWatch, STS). No S3 — org-membership does not use S3.
+    # CloudWatch, STS, and S3 for the tenant logo bucket).
     - ports:
         - port: 443
           protocol: TCP

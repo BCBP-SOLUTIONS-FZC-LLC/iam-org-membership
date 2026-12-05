@@ -414,8 +414,104 @@
             }
         },
         "/internal/tenants/{id}/members": {
+            "get": {
+                "description": "User ids of the tenant's ACTIVE members, ordered by user_id, cursor-paginated. At most one of `tenant_role` (tenant_owner | tenant_admin | tender_admin) and `department_id`; neither returns every active member; both is 400 conflicting_member_filters. `status` accepts only `active` (the default). Suspended and left members are never listed. No contact data: User Profile owns it. Served from a 60 s Valkey roster cache that every membership, role and department-membership write evicts. 400 conflicting_member_filters | invalid_tenant_role | invalid_status_filter | invalid_uuid | invalid_limit | invalid_cursor; 404 tenant_not_found. Callers: notification-router (iam-system principal behind the mesh allow-list).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "C-IAM-5 — List a tenant's active members (Notification router)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "tenant_owner",
+                            "tenant_admin",
+                            "tender_admin"
+                        ],
+                        "type": "string",
+                        "description": "Elevated tenant role",
+                        "name": "tenant_role",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Department UUID",
+                        "name": "department_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "active"
+                        ],
+                        "type": "string",
+                        "description": "Member status (only active)",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (1..100, default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque cursor from the previous response",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.TenantMemberIDListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            },
             "post": {
-                "description": "§8.10 acceptance leg. If a matching pending_invitations row exists (by keycloak_user_id or email), flip to accepted and materialise tenant_membership + queued initial_tenant_roles/initial_dept_mappings in one tx (PI-4). Otherwise plain add. PI-10 idempotent via uq_tm_active_user.",
+                "description": "§8.10 acceptance leg. If a matching pending_invitations row exists (by keycloak_user_id or email), flip to accepted and materialise tenant_membership + queued initial_tenant_roles/initial_dept_mappings in one tx (PI-4). Otherwise plain add. PI-10 idempotent via uq_tm_active_user. The 201 body additively carries invited_by (the inviter's Keycloak sub) when this call accepted an invitation; absent on plain add / replay.",
                 "consumes": [
                     "application/json"
                 ],
@@ -449,7 +545,7 @@
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/http.MembershipItemResponse"
+                            "$ref": "#/definitions/http.InternalAddMemberResponse"
                         }
                     },
                     "400": {
@@ -891,7 +987,7 @@
         },
         "/internal/tenants/{id}/plan-context": {
             "get": {
-                "description": "Returns {tenant_id, plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system and commercial-system (CD-19).",
+                "description": "Returns {tenant_id, slug, display_name, logo_key (S3 key of the tenant logo, null when none; kept across a plan downgrade), branding_enabled (effective custom_branding is not none — hide logo_key when false), plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system and commercial-system (CD-19).",
                 "produces": [
                     "application/json"
                 ],
@@ -945,7 +1041,7 @@
         },
         "/internal/tenants/{id}/seat-usage": {
             "get": {
-                "description": "Same projection as P-27 but service-to-service (Billing pre-checks before charging for a new seat). Accepts iam-system and commercial-system (CD-19).",
+                "description": "Same projection as P-27 but service-to-service (Billing pre-checks before charging for a new seat). Accepts iam-system and commercial-system (CD-19). Notification no longer reads it: its router takes slug, display_name, logo_key, status, plan and residency_mode from I-17 (CD-54), as notification-system.",
                 "produces": [
                     "application/json"
                 ],
@@ -1700,7 +1796,7 @@
         },
         "/tenants/{id}": {
             "get": {
-                "description": "AUTH-1: any active member of the target tenant. Sent with Cache-Control: no-store. read_only_until (cancelled tenants only) is when the read-only grace ends: cancelled_at + SUBSCRIPTION_GRACE_DAYS. 403 tenant_trial_expired / tenant_suspended / member_suspended; 404 tenant_not_found for an offboarded tenant.",
+                "description": "AUTH-1: any active member of the target tenant. Returns the tenant's display_name (same as name), slug and logo_key (S3 object key, null when none; kept across a plan downgrade) for the app shell, plus branding_enabled — false when the effective custom_branding entitlement is none, in which case the UI must not show the logo. Sent with Cache-Control: no-store. read_only_until (cancelled tenants only) is when the read-only grace ends: cancelled_at + SUBSCRIPTION_GRACE_DAYS. 403 tenant_trial_expired / tenant_suspended / member_suspended; 404 tenant_not_found for an offboarded tenant.",
                 "produces": [
                     "application/json"
                 ],
@@ -1808,6 +1904,154 @@
                     },
                     "409": {
                         "description": "record_version mismatch (CONC-4)",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            }
+        },
+        "/tenants/{id}/branding/logo/confirm": {
+            "post": {
+                "description": "AUTH-2: tenant_owner or tenant_admin. Verifies with a HEAD that the object P-36 issued exists, is image/png or image/jpeg and is at most 1 MB, then stores its key as the tenant's logo_key and returns the tenant (200; replaying a confirm for the current logo is a no-op). In the same transaction it emits TenantSettingChanged (setting=logo_key; Notification acts only on residency_mode, AuthZ Enrichment on residency_mode) and the config.tenant_setting.changed audit entry; it then evicts the tenant cache and deletes the replaced logo object (best effort). The plan check repeats here: 403 feature_not_entitled when custom_branding is none. A logo kept across a downgrade is still returned; readers hide it when branding_enabled is false.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tenant"
+                ],
+                "summary": "P-37 — Confirm a tenant logo upload",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Object key returned by P-36",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.LogoConfirmRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.TenantResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_object_key (not a logo key of this tenant)",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "insufficient_role; feature_not_entitled; tenant lifecycle gates",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "logo_object_not_found (nothing uploaded at the key), invalid_logo_object (wrong type or size; the object is deleted)",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "catalog_unavailable, dependency_unavailable (storage)",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            }
+        },
+        "/tenants/{id}/branding/logo/presign": {
+            "post": {
+                "description": "AUTH-2: tenant_owner or tenant_admin. Returns a short-lived presigned S3 PUT URL for a fresh key tenants/{tenant_id}/branding/logo-{uuid}. Accepted content types: image/png, image/jpeg; byte_size 1..1048576 (1 MB). The URL is signed for that exact Content-Type and length: the PUT must send the same Content-Type header or S3 answers 403 SignatureDoesNotMatch. Refused with 403 feature_not_entitled when the effective custom_branding entitlement (plan default overridden by the tenant flag) is none; 503 catalog_unavailable when the plan cannot be resolved. Then call P-37 with object_key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tenant"
+                ],
+                "summary": "P-36 — Request a tenant logo upload URL",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Content type and exact size of the logo file",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.LogoPresignRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.LogoPresignResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_content_type, invalid_byte_size",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "insufficient_role; feature_not_entitled (custom_branding is none); tenant lifecycle gates (tenant_read_only, tenant_suspended, ...)",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "catalog_unavailable, dependency_unavailable (storage)",
                         "schema": {
                             "$ref": "#/definitions/http.ProblemResponse"
                         }
@@ -3456,6 +3700,35 @@
                 }
             }
         },
+        "http.InternalAddMemberResponse": {
+            "type": "object",
+            "properties": {
+                "invited_by": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "record_version": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "suspended",
+                        "left"
+                    ]
+                },
+                "tenant_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "user_id": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "http.InternalJITRequest": {
             "type": "object",
             "properties": {
@@ -3745,6 +4018,46 @@
                 }
             }
         },
+        "http.LogoConfirmRequest": {
+            "type": "object",
+            "properties": {
+                "object_key": {
+                    "description": "ObjectKey is the key P-36 returned; it must sit under this tenant's\nbranding prefix.",
+                    "type": "string"
+                }
+            }
+        },
+        "http.LogoPresignRequest": {
+            "type": "object",
+            "properties": {
+                "byte_size": {
+                    "description": "ByteSize is the exact size of the file to upload, 1..1048576. It is\nbound into the presigned URL, so S3 refuses any other length.",
+                    "type": "integer",
+                    "example": 20480
+                },
+                "content_type": {
+                    "description": "ContentType must be image/png or image/jpeg.",
+                    "type": "string",
+                    "example": "image/png"
+                }
+            }
+        },
+        "http.LogoPresignResponse": {
+            "type": "object",
+            "properties": {
+                "expires_in": {
+                    "description": "ExpiresIn is the upload URL's lifetime in seconds.",
+                    "type": "integer"
+                },
+                "object_key": {
+                    "type": "string",
+                    "example": "tenants/0b1c2d3e-0000-4000-8000-000000000001/branding/logo-6f1c2d3e-0000-4000-8000-000000000002"
+                },
+                "upload_url": {
+                    "type": "string"
+                }
+            }
+        },
         "http.MemberExistsResponse": {
             "type": "object",
             "properties": {
@@ -3784,31 +4097,6 @@
                 },
                 "user_id": {
                     "type": "string"
-                }
-            }
-        },
-        "http.MembershipItemResponse": {
-            "type": "object",
-            "properties": {
-                "record_version": {
-                    "type": "integer",
-                    "example": 1
-                },
-                "status": {
-                    "type": "string",
-                    "enum": [
-                        "active",
-                        "suspended",
-                        "left"
-                    ]
-                },
-                "tenant_id": {
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "user_id": {
-                    "type": "string",
-                    "format": "uuid"
                 }
             }
         },
@@ -4326,6 +4614,29 @@
                 }
             }
         },
+        "http.TenantMemberIDItem": {
+            "type": "object",
+            "properties": {
+                "user_id": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "http.TenantMemberIDListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.TenantMemberIDItem"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string"
+                }
+            }
+        },
         "http.TenantPatchRequest": {
             "type": "object",
             "properties": {
@@ -4353,7 +4664,15 @@
         "http.TenantResponse": {
             "type": "object",
             "properties": {
+                "branding_enabled": {
+                    "description": "BrandingEnabled is true when the effective custom_branding entitlement\n(plan default overridden by the tenant flag) is not \"none\". Set on P-1,\nP-2 and P-37; omitted elsewhere.",
+                    "type": "boolean"
+                },
                 "default_locale": {
+                    "type": "string"
+                },
+                "display_name": {
+                    "description": "DisplayName is the tenant's display name for the app shell and emails\n(same value as name). LogoKey is the S3 object key of the tenant logo,\nnull when none is set; it is kept across a plan downgrade, so readers\nshow it only when branding_enabled is true.",
                     "type": "string"
                 },
                 "feature_flags": {
@@ -4368,6 +4687,9 @@
                 },
                 "local_accounts_enabled": {
                     "type": "boolean"
+                },
+                "logo_key": {
+                    "type": "string"
                 },
                 "mfa_freshness_seconds": {
                     "type": "integer"

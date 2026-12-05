@@ -142,6 +142,7 @@ type Tenant struct {
 	LicensedSeats          int           // T-8
 	OwnerlessSince         *time.Time    // T-13
 	ResidencyMode          ResidencyMode // CD-37: 'standard' (default) | 'strict'
+	LogoKey                *string       // S3 object key of the tenant logo; nil = none (LLD rev 2.73). Written only by the logo confirm step
 	RecordVersion          int64
 	CreatedAt              time.Time
 	UpdatedAt              time.Time

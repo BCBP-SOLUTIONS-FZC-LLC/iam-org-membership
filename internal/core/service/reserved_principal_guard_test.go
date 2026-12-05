@@ -86,3 +86,11 @@ func TestMembershipService_ReservedPrincipal_LlmSystem_IsBlockedBeforeTokenServi
 	result := svc.isServiceAccountOrDegrade(context.Background(), uuid.New(), requestctx.LlmSystemUUID)
 	assert.True(t, result, "llm-system sentinel must be treated as a reserved principal")
 }
+
+// TestMembershipService_ReservedPrincipal_NotificationSystem_IsBlockedBeforeTokenService
+// pins that the notification-system sentinel can never be enrolled.
+func TestMembershipService_ReservedPrincipal_NotificationSystem_IsBlockedBeforeTokenService(t *testing.T) {
+	svc := &MembershipService{tokenService: &tokenServiceAlwaysNotSA{}}
+	result := svc.isServiceAccountOrDegrade(context.Background(), uuid.New(), requestctx.NotificationSystemUUID)
+	assert.True(t, result, "notification-system sentinel must be treated as a reserved principal")
+}

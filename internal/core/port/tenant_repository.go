@@ -92,6 +92,12 @@ type TenantRepository interface {
 	// Zero rows → ErrTenantNotFound or ErrOptimisticLockConflict.
 	SetFeatureFlags(ctx context.Context, id uuid.UUID, flags []byte, expectedVersion int64) error
 
+	// SetLogoKey stores key as the tenant's logo (P-37, LLD rev 2.73) and
+	// returns the updated row. It sets no record_version predicate: a logo
+	// confirm is last-writer-wins, and the touch trigger still bumps the
+	// version, so a concurrent P-2 holding the old version gets 409.
+	SetLogoKey(ctx context.Context, id uuid.UUID, key string) (*domain.Tenant, error)
+
 	// ClearOwnerlessSince is O-7: owner reassignment clears the TM-12 flag.
 	ClearOwnerlessSince(ctx context.Context, id uuid.UUID) error
 
@@ -222,6 +228,9 @@ func (TenantRepositoryNoop) LicensedSeatsForUpdate(context.Context, uuid.UUID) (
 }
 func (TenantRepositoryNoop) SetFeatureFlags(context.Context, uuid.UUID, []byte, int64) error {
 	return nil
+}
+func (TenantRepositoryNoop) SetLogoKey(context.Context, uuid.UUID, string) (*domain.Tenant, error) {
+	return nil, nil
 }
 func (TenantRepositoryNoop) ClearOwnerlessSince(context.Context, uuid.UUID) error { return nil }
 func (TenantRepositoryNoop) MarkOwnerlessIfUnset(context.Context, uuid.UUID) (bool, error) {

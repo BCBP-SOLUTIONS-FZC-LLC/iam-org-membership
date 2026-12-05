@@ -25,7 +25,7 @@ func NewTenantHandler(svc *service.TenantService) *TenantHandler {
 // request returns 404 (0 rows via policy) not 403.
 //
 // @Summary      P-1 — Read tenant
-// @Description  AUTH-1: any active member of the target tenant. Sent with Cache-Control: no-store. read_only_until (cancelled tenants only) is when the read-only grace ends: cancelled_at + SUBSCRIPTION_GRACE_DAYS. 403 tenant_trial_expired / tenant_suspended / member_suspended; 404 tenant_not_found for an offboarded tenant.
+// @Description  AUTH-1: any active member of the target tenant. Returns the tenant's display_name (same as name), slug and logo_key (S3 object key, null when none; kept across a plan downgrade) for the app shell, plus branding_enabled — false when the effective custom_branding entitlement is none, in which case the UI must not show the logo. Sent with Cache-Control: no-store. read_only_until (cancelled tenants only) is when the read-only grace ends: cancelled_at + SUBSCRIPTION_GRACE_DAYS. 403 tenant_trial_expired / tenant_suspended / member_suspended; 404 tenant_not_found for an offboarded tenant.
 // @Tags         tenant
 // @Produce      json
 // @Param        id   path      string          true  "Tenant UUID"  format(uuid)
@@ -59,7 +59,7 @@ func (h *TenantHandler) Get(c *gin.Context) {
 		HandleError(c, err)
 		return
 	}
-	resp := TenantToResponse(t)
+	resp := h.response(c, t)
 	resp.ReadOnlyUntil = h.svc.ReadOnlyUntil(t)
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, resp)
@@ -121,10 +121,21 @@ func (h *TenantHandler) Patch(c *gin.Context) {
 		return
 	}
 	if realmSyncDeferred {
-		c.JSON(http.StatusAccepted, TenantToResponse(updated))
+		c.JSON(http.StatusAccepted, h.response(c, updated))
 		return
 	}
-	c.JSON(http.StatusOK, TenantToResponse(updated))
+	c.JSON(http.StatusOK, h.response(c, updated))
+}
+
+// response is TenantToResponse plus branding_enabled. A Catalog failure
+// resolves to the tenant-flag-only level (none without an override), so the
+// read still succeeds and the UI hides the logo rather than showing a stale one.
+func (h *TenantHandler) response(c *gin.Context, t *domain.Tenant) TenantResponse {
+	resp := TenantToResponse(t)
+	level, _ := h.svc.EffectiveBranding(c.Request.Context(), t)
+	enabled := domain.BrandingEnabled(level)
+	resp.BrandingEnabled = &enabled
+	return resp
 }
 
 // ── shared helpers ──────────────────────────────────────────────────────

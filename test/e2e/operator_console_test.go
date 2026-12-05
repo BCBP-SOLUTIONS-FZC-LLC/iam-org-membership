@@ -150,6 +150,7 @@ func TestOperatorConsole_NegativeCases(t *testing.T) {
 	}{
 		{"iam-system", hdr("iam-system", "iam-system", uuid.Nil.String()), 403},
 		{"commercial-system", hdr("commercial-system", "commercial-system", uuid.Nil.String()), 403},
+		{"notification-system", hdr("notification-system", "notification-system", uuid.Nil.String()), 403},
 		{"tenant_admin", hdr(user.String(), "tenant_admin", tenantID.String()), 403},
 		{"no role", hdr(user.String(), "", tenantID.String()), 403},
 		{"no tenant header", hdr(user.String(), "platform_operator", ""), 401},

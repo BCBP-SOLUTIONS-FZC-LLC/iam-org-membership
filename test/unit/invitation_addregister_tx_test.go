@@ -451,3 +451,40 @@ func TestAddFromRegister_InviteLockByIDError_Propagates(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, lockErr, "invites.LockByID error must propagate from AddFromRegister")
 }
+
+// TestAddFromRegisterWithInviter_AcceptedInvitation_ReportsInviter verifies
+// I-3's additive invited_by (C-IAM-2): a matched pending invitation's
+// invited_by is returned alongside the membership.
+func TestAddFromRegisterWithInviter_AcceptedInvitation_ReportsInviter(t *testing.T) {
+	tenantID, userID, inviter := uuid.New(), uuid.New(), uuid.New()
+	pending := &domain.PendingInvitation{
+		ID: uuid.New(), TenantID: tenantID, Status: domain.InvitePending,
+		InvitedBy: inviter, RecordVersion: 1,
+	}
+	inv := &arInviteRepo{
+		findByKCUserFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.PendingInvitation, error) {
+			return pending, nil
+		},
+		lockByIDFn: func(context.Context, uuid.UUID) (*domain.PendingInvitation, error) {
+			return pending, nil
+		},
+	}
+	svc := buildARSvc(inv, &arMembershipRepo{}, &arRoleRepo{}, &arTenantRepo{}, nil)
+
+	mem, invitedBy, err := svc.AddFromRegisterWithInviter(context.Background(), tenantID, userID, userID, "")
+	require.NoError(t, err)
+	require.NotNil(t, mem)
+	require.NotNil(t, invitedBy)
+	assert.Equal(t, inviter, *invitedBy)
+}
+
+// TestAddFromRegisterWithInviter_PlainAdd_NoInviter verifies invited_by is
+// nil when no invitation matched.
+func TestAddFromRegisterWithInviter_PlainAdd_NoInviter(t *testing.T) {
+	svc := buildARSvc(&arInviteRepo{}, &arMembershipRepo{}, nil, &arTenantRepo{}, nil)
+
+	mem, invitedBy, err := svc.AddFromRegisterWithInviter(context.Background(), uuid.New(), uuid.New(), uuid.New(), "")
+	require.NoError(t, err)
+	require.NotNil(t, mem)
+	assert.Nil(t, invitedBy)
+}

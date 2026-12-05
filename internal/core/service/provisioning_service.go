@@ -495,6 +495,7 @@ func (s *ProvisioningService) SetMembershipStatus(ctx context.Context, tenantID,
 		if err := s.cache.Delete(gucCtx,
 			cacheKeyMemberships(tenantID, userID),
 			cacheKeyMembers(tenantID, 50),
+			cacheKeyRoster(tenantID),
 		); err != nil {
 			s.log.WarnContext(gucCtx, "SetMembershipStatus: cache eviction failed — I-8 may serve stale status until TTL expiry",
 				"tenant_id", tenantID, "user_id", userID, "error", err)
@@ -670,6 +671,7 @@ func (s *ProvisioningService) DeleteMember(ctx context.Context, tenantID, userID
 		_ = s.cache.Delete(gucCtx,
 			cacheKeyMemberships(tenantID, userID),
 			cacheKeyMembers(tenantID, 50),
+			cacheKeyRoster(tenantID),
 			cacheKeySeatUsage(tenantID),
 		)
 	}

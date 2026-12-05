@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tenantRow builds a 26-element []any in tenantSelectColumns order for use
+// tenantRow builds a 27-element []any in tenantSelectColumns order for use
 // with fakeRow/fakeRows in tests that need a scanTenant-compatible row.
 // Pass nil for featureFlagsJSON to get a NULL feature_flags column;
 // pass nil for deletedAt for a soft-delete = NULL row (non-deleted tenant).
@@ -56,6 +56,8 @@ func tenantRow(featureFlagsJSON []byte, deletedAt *time.Time) []any { //nolint:u
 		(*time.Time)(nil),
 		// residency_mode (index 21)
 		string(domain.ResidencyModeStandard),
+		// logo_key (index 22, *string)
+		(*string)(nil),
 		// record_version
 		int64(1),
 		// created_at, updated_at
