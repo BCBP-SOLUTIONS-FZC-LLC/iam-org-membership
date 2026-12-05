@@ -13,9 +13,19 @@ import (
 // TenantResponse is the P-1 response body and the shape mutations echo
 // (P-2 with the updated record_version + updated_at for CONC-4).
 type TenantResponse struct {
-	ID                    uuid.UUID                 `json:"id"`
-	Slug                  string                    `json:"slug"`
-	Name                  string                    `json:"name"`
+	ID   uuid.UUID `json:"id"`
+	Slug string    `json:"slug"`
+	Name string    `json:"name"`
+	// DisplayName is the tenant's display name for the app shell and emails
+	// (same value as name). LogoKey is the S3 object key of the tenant logo,
+	// null when none is set; it is kept across a plan downgrade, so readers
+	// show it only when branding_enabled is true.
+	DisplayName string  `json:"display_name"`
+	LogoKey     *string `json:"logo_key"`
+	// BrandingEnabled is true when the effective custom_branding entitlement
+	// (plan default overridden by the tenant flag) is not "none". Set on P-1,
+	// P-2 and P-37; omitted elsewhere.
+	BrandingEnabled       *bool                     `json:"branding_enabled,omitempty"`
 	Plan                  domain.TenantPlan         `json:"plan"`
 	Status                domain.SubscriptionStatus `json:"status"`
 	TrialEndsAt           *time.Time                `json:"trial_ends_at,omitempty"`
@@ -42,6 +52,8 @@ func TenantToResponse(t *domain.Tenant) TenantResponse {
 		ID:                    t.ID,
 		Slug:                  t.Slug,
 		Name:                  t.Name,
+		DisplayName:           t.Name,
+		LogoKey:               t.LogoKey,
 		Plan:                  t.Plan,
 		Status:                t.Status,
 		TrialEndsAt:           t.TrialEndsAt,
@@ -243,6 +255,17 @@ type OperatorFeatureFlagsResponse struct {
 	FeatureFlags  map[string]any `json:"feature_flags"`
 	RecordVersion int64          `json:"record_version" example:"4"`
 	UpdatedAt     time.Time      `json:"updated_at" format:"date-time"`
+}
+
+// TenantMemberIDItem is one C-IAM-5 row: the user id only.
+type TenantMemberIDItem struct {
+	UserID uuid.UUID `json:"user_id" format:"uuid"`
+}
+
+// TenantMemberIDListResponse is the C-IAM-5 page.
+type TenantMemberIDListResponse struct {
+	Items      []TenantMemberIDItem `json:"items"`
+	NextCursor string               `json:"next_cursor,omitempty"`
 }
 
 // OperatorMemberItem is one O-10 row: id and tenant roles only.
@@ -535,6 +558,18 @@ type MembershipItemResponse struct {
 	RecordVersion int64     `json:"record_version" example:"1"`
 }
 
+// InternalAddMemberResponse is the I-3 success shape: MembershipItemResponse
+// plus the optional inviter (C-IAM-2). invited_by is present only when this
+// call accepted a pending invitation (the inviting admin's Keycloak sub);
+// omitted on plain add and on idempotent replay.
+type InternalAddMemberResponse struct {
+	TenantID      uuid.UUID  `json:"tenant_id" format:"uuid"`
+	UserID        uuid.UUID  `json:"user_id" format:"uuid"`
+	Status        string     `json:"status" enums:"active,suspended,left"`
+	RecordVersion int64      `json:"record_version" example:"1"`
+	InvitedBy     *uuid.UUID `json:"invited_by,omitempty" format:"uuid"`
+}
+
 // InternalJITRequest is the I-10 body.
 type InternalJITRequest struct {
 	UserID uuid.UUID `json:"user_id" format:"uuid"`
@@ -577,4 +612,31 @@ type OperatorReassignOwnerResponse struct {
 	UserID         uuid.UUID  `json:"user_id" format:"uuid"`
 	Roles          []string   `json:"roles" example:"tenant_owner"`
 	OwnerlessSince *time.Time `json:"ownerless_since"`
+}
+
+// ── Tenant branding (P-36, P-37) ─────────────────────────────────────────
+
+// LogoPresignRequest is P-36. Strict: both fields are required.
+type LogoPresignRequest struct {
+	// ContentType must be image/png or image/jpeg.
+	ContentType string `json:"content_type" example:"image/png"`
+	// ByteSize is the exact size of the file to upload, 1..1048576. It is
+	// bound into the presigned URL, so S3 refuses any other length.
+	ByteSize int64 `json:"byte_size" example:"20480"`
+}
+
+// LogoPresignResponse is P-36's result: PUT the file to upload_url with the
+// same Content-Type, then call P-37 with object_key.
+type LogoPresignResponse struct {
+	UploadURL string `json:"upload_url"`
+	ObjectKey string `json:"object_key" example:"tenants/0b1c2d3e-0000-4000-8000-000000000001/branding/logo-6f1c2d3e-0000-4000-8000-000000000002"`
+	// ExpiresIn is the upload URL's lifetime in seconds.
+	ExpiresIn int `json:"expires_in"`
+}
+
+// LogoConfirmRequest is P-37.
+type LogoConfirmRequest struct {
+	// ObjectKey is the key P-36 returned; it must sit under this tenant's
+	// branding prefix.
+	ObjectKey string `json:"object_key"`
 }

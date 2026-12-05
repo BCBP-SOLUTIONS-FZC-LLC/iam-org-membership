@@ -71,6 +71,20 @@ func TestRejectSystemPrincipal_LlmSystemRole_403(t *testing.T) {
 	assertErrorCode(t, w, http.StatusForbidden, "INSUFFICIENT_ROLE")
 }
 
+// notification-system (LLD rev 2.74) is an internal-only principal too.
+func TestRejectSystemPrincipal_NotificationSystemRole_403(t *testing.T) {
+	rc := &requestctx.RequestContext{UserID: uuid.New(), TenantID: uuid.New(), Roles: []string{requestctx.NotificationSystemPrincipal}}
+	w, reached := runPrincipalGate(t, RejectSystemPrincipal(), rc)
+	assert.False(t, reached, "notification-system must not reach a tenant-facing handler")
+	assertErrorCode(t, w, http.StatusForbidden, "INSUFFICIENT_ROLE")
+}
+
+func TestRejectSystemPrincipal_NotificationSentinelUUID_403(t *testing.T) {
+	rc := &requestctx.RequestContext{UserID: requestctx.NotificationSystemUUID, TenantID: uuid.New(), Roles: []string{"tenant_owner"}}
+	_, reached := runPrincipalGate(t, RejectSystemPrincipal(), rc)
+	assert.False(t, reached)
+}
+
 func TestRejectSystemPrincipal_LlmSentinelUUID_403(t *testing.T) {
 	rc := &requestctx.RequestContext{UserID: requestctx.LlmSystemUUID, TenantID: uuid.New(), Roles: []string{"tenant_owner"}}
 	_, reached := runPrincipalGate(t, RejectSystemPrincipal(), rc)

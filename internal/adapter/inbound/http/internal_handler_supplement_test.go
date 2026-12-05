@@ -9,6 +9,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // ── GetSeatUsage error path ───────────────────────────────────────────────
@@ -193,6 +195,29 @@ func TestGetPlanContext_ActiveTenant_OmitsTrialEndsAt(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.NotContains(t, w.Body.String(), `"trial_ends_at"`)
 	assert.Contains(t, w.Body.String(), `"status":"active"`)
+}
+
+// TestGetPlanContext_IncludesBrandingFields pins the C-IAM-6 additions:
+// slug and display_name come from the tenant; logo_key is present and null
+// until a tenant logo is stored.
+func TestGetPlanContext_IncludesBrandingFields(t *testing.T) {
+	tenants := &happyTenantRepo{findByIDFn: func(_ context.Context, id uuid.UUID) (*domain.Tenant, error) {
+		return &domain.Tenant{ID: id, Slug: "acme", Name: "Acme Ltd", Plan: domain.PlanPro, Status: domain.StatusActive}, nil
+	}}
+	h := &InternalHandler{tenants: service.NewTenantService(tenants, happyCacheStub{}, &happyRPClient{})}
+
+	c, w := buildCtx(http.MethodGet, "/", ``, systemCtx())
+	setParams(c, "id", uuid.NewString())
+	h.GetPlanContext(c)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.Equal(t, "acme", body["slug"])
+	assert.Equal(t, "Acme Ltd", body["display_name"])
+	v, present := body["logo_key"]
+	assert.True(t, present, "logo_key must be present")
+	assert.Nil(t, v, "logo_key is null until a tenant logo is stored")
 }
 
 // ── AssignFromGroups gaps ─────────────────────────────────────────────────

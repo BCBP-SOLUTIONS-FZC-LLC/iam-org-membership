@@ -306,6 +306,7 @@ func TestOperatorQuery_AuthzMatrix(t *testing.T) {
 		{"iam-system", "iam-system", "iam-system", uuid.Nil.String(), 403},
 		{"commercial-system", "commercial-system", "commercial-system", uuid.Nil.String(), 403},
 		{"llm-system", "llm-system", "llm-system", uuid.Nil.String(), 403},
+		{"notification-system", "notification-system", "notification-system", uuid.Nil.String(), 403},
 		{"tenant_admin", user, "tenant_admin", tid, 403},
 		{"tender_admin", user, "tender_admin", tid, 403},
 		{"member", user, "member", tid, 403},

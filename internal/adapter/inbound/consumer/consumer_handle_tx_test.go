@@ -325,6 +325,7 @@ func TestHandle_GDPRWipe_WipesTenantChildrenAndInvalidatesCache(t *testing.T) {
 		"om:roles:" + tenantID.String(),
 		"om:seat_usage:" + tenantID.String(),
 		"om:members:" + tenantID.String() + ":50",
+		"om:roster:" + tenantID.String(),
 		"om:grm:" + tenantID.String(),
 		"om:grm:stale:" + tenantID.String(),
 		"om:gdm:" + tenantID.String(),
@@ -336,7 +337,7 @@ func TestHandle_GDPRWipe_WipesTenantChildrenAndInvalidatesCache(t *testing.T) {
 		assert.Contains(t, cache.deletedKeys, k,
 			"gdprWipeCacheKeys must include %q in the cache eviction set", k)
 	}
-	assert.Len(t, cache.deletedKeys, 11, "gdprWipeCacheKeys must return exactly 11 keys")
+	assert.Len(t, cache.deletedKeys, 12, "gdprWipeCacheKeys must return exactly 12 keys")
 }
 
 // TestHandle_GDPRWipe_NilCache_SkipsCacheInvalidation verifies that when

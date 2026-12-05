@@ -392,11 +392,15 @@ servers:
     description: |
       SQS queue for the Notification consumer.
       Queue: membership-notification-q  |  DLQ: membership-notification-q-dlq  (maxReceiveCount=5)
-      Owned and managed by: Notification Service
+      Owned and managed by: Notification Service (it creates the queue, sets
+        its own subscription filter, and restricts delivery to the
+        iam-membership-events topic ARN with an aws:SourceArn condition)
       SNS subscription filter: EventType IN [DepartmentMembershipGranted,
         DepartmentMembershipRevoked, DepartmentMembershipLevelChanged,
-        TenantRoleGranted, TenantRoleRevoked]
-        (Notification drives user/admin emails)
+        TenantRoleGranted, TenantRoleRevoked, MFAReset, MembershipRevoked,
+        TenantMembershipsPurged]
+        (Notification drives user/admin emails, push, Slack, Teams and in-app
+        notifications; Notification HLD §6.2, hand-off C-IAM-7/-8/-9)
     security:
       - $ref: '#/components/securitySchemes/iamRole'
 
@@ -469,9 +473,14 @@ servers:
     description: |
       SQS queue for the Notification consumer on the tenant lifecycle topic.
       Queue: tenant-notification-q  |  DLQ: tenant-notification-q-dlq  (maxReceiveCount=5)
-      Owned and managed by: Notification Service
-      SNS subscription filter: EventType IN [TenantCreated, TrialStarted]
-        (Notification sends the welcome email + trial-start email)
+      Owned and managed by: Notification Service (it creates the queue, sets
+        its own subscription filter, and restricts delivery to the
+        iam-tenant-events topic ARN with an aws:SourceArn condition)
+      SNS subscription filter: EventType IN [TenantCreated, TrialStarted,
+        TenantSettingChanged]
+        (Notification sends the welcome email + trial-start email; it acts on
+        TenantSettingChanged only when setting = residency_mode — hand-off
+        C-IAM-4)
     security:
       - $ref: '#/components/securitySchemes/iamRole'
 
@@ -667,7 +676,7 @@ channels:
       Audit Log         membership-audit-q            membership-audit-q-dlq            (all 10)
       AuthZ Enrichment  membership-authz-q            membership-authz-q-dlq            DepartmentMembership*, TenantRole*, MembershipRevoked
       Realm Provisioner membership-realm-q            membership-realm-q-dlq            DepartmentMembership{Granted,LevelChanged}, TenantRole*
-      Notification      membership-notification-q     membership-notification-q-dlq     DepartmentMembership*, TenantRole*
+      Notification      membership-notification-q     membership-notification-q-dlq     DepartmentMembership{Granted,Revoked,LevelChanged}, TenantRole{Granted,Revoked}, MFAReset, MembershipRevoked, TenantMembershipsPurged  (C-IAM-7/-8/-9)
       Workflow          membership-workflow-q         membership-workflow-q-dlq         TenderAssigneeOverridden, DepartmentMembership*, TenantStateChanged, MembershipRevoked, TenantMembershipsPurged
       Entitlements      membership-entitlements-q     membership-entitlements-q-dlq     TenantMembershipsPurged  (CD-25)
       Usage & Metering  membership-usage-q            membership-usage-q-dlq            TenantMembershipsPurged  (CD-25)
@@ -743,7 +752,7 @@ channels:
       strict successor to TenantCreated.
 
       TenantSettingChanged is emitted transactionally with the DB write
-      (outbox-atomic, EVT-10) on two paths:
+      (outbox-atomic, EVT-10) on three paths:
         (1) P-2 PATCH: when residency_mode is mutated by a tenant_owner.
             CD-37, TL decision 2026-10-15.
         (2) O-4 PATCH /operator/tenants/:id/feature-flags: when feature-flags
@@ -751,10 +760,15 @@ channels:
             carries the authenticated operator's actor_id (resolved from
             requestctx, not the system sentinel), enabling attribution in the
             audit trail. Added 2026-11-04.
+        (3) P-37 POST /tenants/:id/branding/logo/confirm: when the tenant logo
+            changes (setting = logo_key; old_value/new_value are the S3 object
+            keys, "" when none; LLD rev 2.73). No consumer acts on it: each
+            acts only on its own named setting (residency_mode, feature_flags).
 
       Fan-out queue registry (LLD §7.3.2):
         Audit Log              tenant-audit-q              (all types)
-        Notification           tenant-notification-q       TenantCreated, TrialStarted
+        Notification           tenant-notification-q       TenantCreated, TrialStarted, TenantSettingChanged
+                                                             (acts only on setting=residency_mode; C-IAM-4)
         Realm Provisioner      tenant-realm-q              TrialStarted only (trial_ends_at
                                                              for its own local expiry sweep)
         AuthZ Enrichment       tenant-authz-q              TenantSettingChanged only
@@ -879,7 +893,10 @@ channels:
         { "EventType": ["DepartmentMembershipGranted",
                         "DepartmentMembershipLevelChanged",
                         "TenantRoleGranted",
-                        "TenantRoleRevoked"] }
+                        "TenantRoleRevoked",
+                        "MFAReset",
+                        "MembershipRevoked",
+                        "TenantMembershipsPurged"] }
     messages:
       DepartmentMembershipGranted:
         $ref: '#/components/messages/DepartmentMembershipGranted'
@@ -926,6 +943,12 @@ channels:
         $ref: '#/components/messages/TenantRoleGranted'
       TenantRoleRevoked:
         $ref: '#/components/messages/TenantRoleRevoked'
+      MFAReset:
+        $ref: '#/components/messages/MFAReset'
+      MembershipRevoked:
+        $ref: '#/components/messages/MembershipRevoked'
+      TenantMembershipsPurged:
+        $ref: '#/components/messages/TenantMembershipsPurged'
     bindings:
       sqs:
         queue:
@@ -1080,12 +1103,16 @@ channels:
       SQS queue on iam-tenant-events used to fire the welcome email and
       the trial-start email.
       SNS subscription filter policy:
-        { "EventType": ["TenantCreated", "TrialStarted"] }
+        { "EventType": ["TenantCreated", "TrialStarted", "TenantSettingChanged"] }
+      Notification acts on TenantSettingChanged only when setting =
+      residency_mode.
     messages:
       TenantCreated:
         $ref: '#/components/messages/TenantCreated'
       TrialStarted:
         $ref: '#/components/messages/TrialStarted'
+      TenantSettingChanged:
+        $ref: '#/components/messages/TenantSettingChanged'
     bindings:
       sqs:
         queue:
@@ -1579,10 +1606,14 @@ operations:
     description: |
       Consumer: Notification Service
       Queue   : membership-notification-q  |  DLQ: membership-notification-q-dlq
-      Filter  : EventType IN [DepartmentMembership*, TenantRole*]
+      Filter  : EventType IN [DepartmentMembershipGranted, DepartmentMembershipRevoked,
+                DepartmentMembershipLevelChanged, TenantRoleGranted, TenantRoleRevoked,
+                MFAReset, MembershipRevoked, TenantMembershipsPurged]
 
       Membership events → per-user email ("you have been added to Department X
-        as a reviewer"). TenantRole events → admin email.
+        as a reviewer"). TenantRole events → admin email. MFAReset → security
+        notice to the user. MembershipRevoked / TenantMembershipsPurged → clean up
+        the user's (or the whole tenant's) push devices and chat links.
 
       Idempotency key: (id, consumer="notification") in processed_events.
     messages:
@@ -1591,6 +1622,9 @@ operations:
       - $ref: '#/channels/membershipNotificationQueue/messages/DepartmentMembershipLevelChanged'
       - $ref: '#/channels/membershipNotificationQueue/messages/TenantRoleGranted'
       - $ref: '#/channels/membershipNotificationQueue/messages/TenantRoleRevoked'
+      - $ref: '#/channels/membershipNotificationQueue/messages/MFAReset'
+      - $ref: '#/channels/membershipNotificationQueue/messages/MembershipRevoked'
+      - $ref: '#/channels/membershipNotificationQueue/messages/TenantMembershipsPurged'
 
   receiveMembershipWorkflow:
     action: receive
@@ -1668,8 +1702,9 @@ operations:
     description: |
       Consumer: Notification Service
       Queue   : tenant-notification-q  |  DLQ: tenant-notification-q-dlq
-      Filter  : EventType IN [TenantCreated, TrialStarted]
+      Filter  : EventType IN [TenantCreated, TrialStarted, TenantSettingChanged]
 
+      On TenantSettingChanged: acts only when setting = residency_mode (C-IAM-4).
       On TenantCreated: send the tenant welcome email to the initial owner.
       On TrialStarted: send the trial-onboarding email including trial_ends_at.
 
@@ -1677,6 +1712,7 @@ operations:
     messages:
       - $ref: '#/channels/tenantNotificationQueue/messages/TenantCreated'
       - $ref: '#/channels/tenantNotificationQueue/messages/TrialStarted'
+      - $ref: '#/channels/tenantNotificationQueue/messages/TenantSettingChanged'
 
   receiveTenantRealm:
     action: receive
@@ -2456,7 +2492,10 @@ components:
       title: Tenant Setting Changed
       summary: |
         Emitted onto iam-tenant-events when a tenant setting is changed via P-2.
-        Currently produced when residency_mode is mutated by a tenant_owner.
+        Produced when residency_mode is mutated by a tenant_owner, when O-4
+        changes feature_flags, and (LLD rev 2.73) when P-37 changes the tenant
+        logo (setting = logo_key; consumers that act only on other settings
+        ignore it).
         Consumed by tenant-authz-q (AuthZ Enrichment — evicts om:tenant cache
         so the next I-8 rebuild picks up the new value). CD-37, TL 2026-10-15.
       x-lifecycle:
@@ -3785,7 +3824,7 @@ components:
           format: uuid
         setting:
           type: string
-          description: Name of the tenant setting that changed (e.g. "residency_mode").
+          description: Name of the tenant setting that changed (e.g. "residency_mode", "feature_flags", "logo_key").
           example: residency_mode
         old_value:
           type: string

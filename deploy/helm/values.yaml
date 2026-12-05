@@ -126,6 +126,15 @@ env:
   INVITE_REINVITE_COOLDOWN_MINUTES: "15"
   INVITE_MAX_PER_TENANT_PER_HOUR: "60"
 
+  # Tenant logo storage (LLD rev 2.73, P-36/P-37): the S3 bucket logos are
+  # uploaded to through presigned PUTs, under tenants/<tenant_id>/branding/.
+  # Empty makes the two routes answer 503 dependency_unavailable (reads are
+  # unaffected); the server refuses to start without it in production
+  # (validateRequiredEnv). Set per environment; the pod role needs the
+  # TenantLogoObjects grant in deploy/iam/policy.json. Presign TTL 30..900 s.
+  BRANDING_S3_BUCKET: ""
+  BRANDING_PRESIGN_EXPIRY_SECONDS: "300"
+
   # Outbound service clients (LLD §18). Fail-open where noted in CLAUDE.md.
   WORKFLOW_SERVICE_BASE_URL: ""
   WORKFLOW_TIMEOUT_MS: "3000"
@@ -502,6 +511,35 @@ llmApiCaller:
     kubernetes.io/metadata.name: tender-app
   podSelector:
     app.kubernetes.io/name: llm-retrieval-generation
+
+# Notification (notification namespace) — notification-router only (Notification
+# hand-off C-IAM-12). Reads four internal routes, all GET:
+#   C-IAM-5  /api/v1/internal/tenants/:id/members   (role / department recipients)
+#   I-17     /api/v1/internal/tenants/:id/plan-context (status, plan, slug, branding)
+#   I-9      /api/v1/internal/tenants/:id/locale
+#   I-8      /api/v1/internal/users/:id/memberships (a user's tenants)
+# Admitted by ServiceAccount principal and pod label, never by namespace, so
+# notification-api and notification-dispatcher (same namespace) get nothing:
+#   - NetworkPolicy: only pods matching podSelector in the notification
+#     namespace, API port. podSelector is required — an empty selector would
+#     admit the whole namespace, so the chart fails instead.
+#   - Istio AuthorizationPolicy (commercialCallers.istio.enabled): the
+#     notification-router SPIFFE principal, GET on the route suffixes above
+#     (Istio cannot wildcard the tenant id mid-path; notPaths keeps the public
+#     /api/v1/tenants/* and operator /api/v1/operator/* routes with the same
+#     suffix out).
+#   - App layer: Notification calls as its own notification-system principal
+#     (x-user-id / x-tenant-roles: notification-system, LLD rev 2.74), not
+#     iam-system; notificationSystemAllowedRoutes limits it to the four routes
+#     above and answers 403 everywhere else (I-11 included, CD-54).
+notificationCallers:
+  enabled: false   # base default; set true in env-specific values files
+  namespace: notification
+  serviceAccountName: notification-router
+  namespaceSelector:
+    kubernetes.io/metadata.name: notification
+  podSelector:
+    app.kubernetes.io/name: notification-router
 
 # Signup BFF (Signup BFF decision BFF-1 / C-5) — the one public-facing caller
 # of an internal route. It calls only I-1 (POST /api/v1/internal/tenants) —

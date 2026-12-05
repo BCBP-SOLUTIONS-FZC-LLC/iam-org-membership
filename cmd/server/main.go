@@ -20,6 +20,7 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/glue"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/gin-gonic/gin"
 
@@ -35,6 +36,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/metrics"
 	pgadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/postgres"
 	realmprovisionerclient "github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/realmprovisioner"
+	s3adapter "github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/s3"
 	tokenserviceclient "github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/tokenservice"
 	valkeyadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/valkey"
 	workflowclient "github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/workflow"
@@ -341,6 +343,28 @@ func main() {
 		panic(fmt.Sprintf("build DLQ publisher: %v", err))
 	}
 	glueClient := glue.NewFromConfig(awsCfg, glueOpts...)
+
+	// Tenant branding (LLD rev 2.73): the logo bucket. Unset leaves the store
+	// nil and P-36/P-37 answer 503 dependency_unavailable; required in
+	// production (validateRequiredEnv).
+	var logoStore port.TenantLogoStore
+	if bucket := os.Getenv("BRANDING_S3_BUCKET"); bucket != "" {
+		var s3Opts []func(*s3.Options)
+		if ep := os.Getenv("AWS_ENDPOINT_URL"); ep != "" {
+			s3Opts = append(s3Opts, func(o *s3.Options) { o.BaseEndpoint = &ep; o.UsePathStyle = true })
+		}
+		// Bounded like User Profile's: a presigned URL is a bearer credential
+		// for an upload slot, so an hours-long one outlives any reason to hold it.
+		presignExpiry := 5 * time.Minute
+		if v := os.Getenv("BRANDING_PRESIGN_EXPIRY_SECONDS"); v != "" {
+			n, convErr := strconv.Atoi(v)
+			if convErr != nil || n < 30 || n > 900 {
+				panic(fmt.Sprintf("BRANDING_PRESIGN_EXPIRY_SECONDS must be an integer between 30 and 900, got %q", v))
+			}
+			presignExpiry = time.Duration(n) * time.Second
+		}
+		logoStore = s3adapter.NewTenantLogoStore(s3.NewFromConfig(awsCfg, s3Opts...), bucket, presignExpiry)
+	}
 
 	// ── 6. Event codec + outbox publisher ─────────────────────────────────
 	// Two-codec architecture:
@@ -673,6 +697,7 @@ func main() {
 	tenantResolutionSvc := service.NewTenantResolutionService(sysTenantRepo)
 
 	tenantH := httpadapter.NewTenantHandler(tenantSvc)
+	brandingH := httpadapter.NewBrandingHandler(service.NewBrandingService(tenantSvc, tenantRepo, logoStore, txRunner), tenantSvc)
 	deptH := httpadapter.NewDepartmentHandler(deptSvc)
 	membershipH := httpadapter.NewMembershipHandler(membershipSvc)
 	deptMemH := httpadapter.NewDeptMembershipHandler(deptMemSvc)
@@ -687,6 +712,7 @@ func main() {
 	operatorH := httpadapter.NewOperatorHandler(operatorSvc)
 	// O-8 is cross-tenant: its reader is bound to sysPool (operator_wiring.go).
 	operatorQueryH := newOperatorQueryHandler(sysPool, tenantRepo, membershipRepo, tenantRoleRepo)
+	tenantRosterH := httpadapter.NewTenantRosterHandler(service.NewTenantRosterService(membershipRepo, tenantRepo, cache))
 	publicH := httpadapter.NewPublicHandler(tenantResolutionSvc)
 	meH := httpadapter.NewMeHandler(service.NewSessionContextService(authzSvc, tenantSvc).WithSubscriptionGraceDays(subscriptionGraceDays))
 	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, subscriptionLapseSvc, deptMemSvc, deptSvc)
@@ -715,6 +741,7 @@ func main() {
 		MembershipRepo: membershipRepo,
 
 		TenantHandler:         tenantH,
+		BrandingHandler:       brandingH,
 		DepartmentHandler:     deptH,
 		MembershipHandler:     membershipH,
 		DeptMembershipHandler: deptMemH,
@@ -722,6 +749,7 @@ func main() {
 		InvitationHandler:     invitationH,
 		OperatorHandler:       operatorH,
 		OperatorQueryHandler:  operatorQueryH,
+		TenantRosterHandler:   tenantRosterH,
 		InternalHandler:       internalH,
 		MeHandler:             meH,
 		PublicHandler:         publicH,
@@ -1021,6 +1049,10 @@ func validateRequiredEnv(appEnv string) {
 		// reaches iam-audit-log. devOK=true: local dev rarely runs
 		// iam-audit-log. stagingWarn=true so a staging misconfiguration
 		// surfaces in stderr without blocking the deploy.
+		// BRANDING_S3_BUCKET unset leaves tenant logo upload (P-36/P-37) answering
+		// 503 dependency_unavailable; reads are unaffected. devOK: local dev may
+		// run without floci/S3. stagingWarn: staging warns, production aborts.
+		{"BRANDING_S3_BUCKET", true, true, "tenant-logo S3 bucket; unset makes P-36/P-37 (tenant logo upload) answer 503 dependency_unavailable"},
 		{"AUDIT_LOG_BASE_URL", true, true, "iam-audit-log AL-5 base URL; unset disables audit delivery — entries queue in pending_audit_entries and never reach Audit Log"},
 	}
 	var missing []string

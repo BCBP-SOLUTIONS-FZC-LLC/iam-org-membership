@@ -41,3 +41,15 @@ func TestLlmSystemUUID_LiteralValue(t *testing.T) {
 	assert.NotEqual(t, LlmSystemSentinelUUID, IamSystemSentinelUUID)
 	assert.Equal(t, "llm-system", LlmSystemPrincipal, "wire value sent by llm-workers in x-user-id / x-tenant-roles")
 }
+
+// TestNotificationSystemUUID_LiteralValue pins the notification-system
+// sentinel (LLD rev 2.74). It must stay distinct from the a1, c1 and d1 sentinels.
+func TestNotificationSystemUUID_LiteralValue(t *testing.T) {
+	const want = "00000000-0000-0000-0000-0000000000e1"
+	assert.Equal(t, want, NotificationSystemSentinelUUID)
+	assert.Equal(t, uuid.MustParse(want), NotificationSystemUUID)
+	assert.NotEqual(t, NotificationSystemSentinelUUID, CommercialSystemSentinelUUID)
+	assert.NotEqual(t, NotificationSystemSentinelUUID, LlmSystemSentinelUUID)
+	assert.NotEqual(t, NotificationSystemSentinelUUID, IamSystemSentinelUUID)
+	assert.Equal(t, "notification-system", NotificationSystemPrincipal, "wire value sent by the Notification router in x-user-id / x-tenant-roles")
+}

@@ -272,3 +272,53 @@ func (r *MembershipRepository) probeMembership(ctx context.Context, tx pgx.Tx, t
 		"record_version": currentVersion,
 	})
 }
+
+var _ port.TenantRosterReader = (*MembershipRepository)(nil)
+
+// ListRoster returns every active member with the elevated roles and
+// department ids they hold (C-IAM-5). Two correlated subqueries keep one row
+// per member regardless of how many roles or departments a user has.
+func (r *MembershipRepository) ListRoster(ctx context.Context, tenantID uuid.UUID) ([]domain.RosterMember, error) {
+	var out []domain.RosterMember
+	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT tm.user_id,
+			       COALESCE((SELECT array_agg(tr.role_code::text ORDER BY tr.role_code::text)
+			                   FROM tenant_roles tr
+			                  WHERE tr.tenant_id = tm.tenant_id AND tr.user_id = tm.user_id
+			                    AND tr.deleted_at IS NULL), '{}'::text[]),
+			       COALESCE((SELECT array_agg(DISTINCT dm.department_id::text)
+			                   FROM dept_memberships dm
+			                  WHERE dm.tenant_id = tm.tenant_id AND dm.user_id = tm.user_id
+			                    AND dm.deleted_at IS NULL), '{}'::text[])
+			  FROM tenant_memberships tm
+			 WHERE tm.tenant_id = $1 AND tm.deleted_at IS NULL AND tm.status = 'active'
+			 ORDER BY tm.user_id`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m domain.RosterMember
+			var roles, depts []string
+			if err := rows.Scan(&m.UserID, &roles, &depts); err != nil {
+				return err
+			}
+			m.Roles = make([]domain.TenantRoleCode, len(roles))
+			for i, rc := range roles {
+				m.Roles[i] = domain.TenantRoleCode(rc)
+			}
+			m.DepartmentIDs = make([]uuid.UUID, 0, len(depts))
+			for _, d := range depts {
+				id, perr := uuid.Parse(d)
+				if perr != nil {
+					return perr
+				}
+				m.DepartmentIDs = append(m.DepartmentIDs, id)
+			}
+			out = append(out, m)
+		}
+		return rows.Err()
+	})
+	return out, err
+}

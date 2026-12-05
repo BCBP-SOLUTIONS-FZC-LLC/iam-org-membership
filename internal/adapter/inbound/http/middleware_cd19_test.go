@@ -246,3 +246,96 @@ func TestLlmSystemAllowedRoutes_StableKeys(t *testing.T) {
 	assert.Len(t, llmSystemAllowedRoutes, len(want),
 		"allow-list must have exactly %d entries — add a test if you add a route", len(want))
 }
+
+// ── notification-system (Notification router, LLD rev 2.74) ──────────────
+
+func TestParseBridgedIdentity_NotificationSystem_MapsToSentinelUUID(t *testing.T) {
+	rc, er := parseBridgedIdentity(bridgedIdentity{
+		UserIDStr:   "notification-system",
+		TenantIDStr: "550e8400-e29b-41d4-a716-446655440000",
+		Roles:       []string{"notification-system"},
+	})
+	if er != nil {
+		t.Fatalf("unexpected error: %+v", er)
+	}
+	assert.Equal(t, requestctx.NotificationSystemUUID, rc.UserID, "notification-system must map to the fixed sentinel UUID")
+	assert.True(t, rc.IsNotificationSystem())
+	assert.False(t, rc.IsSystem(), "notification-system must NOT be treated as iam-system")
+	assert.False(t, rc.IsCommercialSystem())
+	assert.False(t, rc.IsLlmSystem())
+}
+
+func TestRequireInternalCaller_NotificationSystem_AllowedRoutes(t *testing.T) {
+	rc := &requestctx.RequestContext{Roles: []string{"notification-system"}}
+	for _, r := range []struct{ name, path string }{
+		{"I-21", "/api/v1/internal/tenants/:id/members"},
+		{"I-17", "/api/v1/internal/tenants/:id/plan-context"},
+		{"I-9", "/api/v1/internal/tenants/:id/locale"},
+		{"I-8", "/api/v1/internal/users/:id/memberships"},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			w := simulateRoute(t, "GET", r.path, rc)
+			assert.Equal(t, http.StatusOK, w.Code, "notification-system must be allowed on %s", r.name)
+		})
+	}
+}
+
+// Every other internal route is refused, including I-11 (CD-54) and writes
+// on an allowed path.
+func TestRequireInternalCaller_NotificationSystem_OtherRoutes_Forbidden(t *testing.T) {
+	rc := &requestctx.RequestContext{Roles: []string{"notification-system"}}
+	for _, r := range []struct{ method, path string }{
+		{"POST", "/api/v1/internal/tenants"},                        // I-1
+		{"GET", "/api/v1/internal/tenants/:id/seat-usage"},          // I-11
+		{"GET", "/api/v1/internal/tenants/:id/plan-change-check"},   // I-18
+		{"GET", "/api/v1/internal/subscription-lapses"},             // I-16
+		{"POST", "/api/v1/internal/tenants/:id/members"},            // I-3
+		{"DELETE", "/api/v1/internal/tenants/:id/members/:user_id"}, // I-5
+		{"GET", "/api/v1/internal/tenants/:id/members/:user_id/eligibility"},
+	} {
+		t.Run(r.method+" "+r.path, func(t *testing.T) {
+			w := simulateRoute(t, r.method, r.path, rc)
+			assert.Equal(t, http.StatusForbidden, w.Code, "notification-system must be 403 outside its allow-list")
+		})
+	}
+}
+
+// Other non-IAM principals get nothing on the routes only Notification was
+// admitted to (I-21, I-9); commercial-system keeps I-17 and llm-system I-8,
+// both unchanged.
+func TestRequireInternalCaller_OtherPrincipals_NotAdmittedByNotificationList(t *testing.T) {
+	for _, tc := range []struct {
+		role, path string
+		want       int
+	}{
+		{"commercial-system", "/api/v1/internal/tenants/:id/members", http.StatusForbidden},
+		{"commercial-system", "/api/v1/internal/tenants/:id/locale", http.StatusForbidden},
+		{"commercial-system", "/api/v1/internal/users/:id/memberships", http.StatusForbidden},
+		{"commercial-system", "/api/v1/internal/tenants/:id/plan-context", http.StatusOK},
+		{"llm-system", "/api/v1/internal/tenants/:id/members", http.StatusForbidden},
+		{"llm-system", "/api/v1/internal/tenants/:id/locale", http.StatusForbidden},
+		{"llm-system", "/api/v1/internal/tenants/:id/plan-context", http.StatusForbidden},
+		{"llm-system", "/api/v1/internal/users/:id/memberships", http.StatusOK},
+	} {
+		t.Run(tc.role+" "+tc.path, func(t *testing.T) {
+			w := simulateRoute(t, "GET", tc.path, &requestctx.RequestContext{Roles: []string{tc.role}})
+			assert.Equal(t, tc.want, w.Code)
+		})
+	}
+}
+
+// TestNotificationSystemAllowedRoutes_StableKeys pins the exact allow-list. A
+// route rename would otherwise silently lock Notification out.
+func TestNotificationSystemAllowedRoutes_StableKeys(t *testing.T) {
+	want := []string{
+		"GET /api/v1/internal/tenants/:id/members",
+		"GET /api/v1/internal/tenants/:id/plan-context",
+		"GET /api/v1/internal/tenants/:id/locale",
+		"GET /api/v1/internal/users/:id/memberships",
+	}
+	for _, k := range want {
+		assert.True(t, notificationSystemAllowedRoutes[k], "allow-list must contain key %q", k)
+	}
+	assert.Len(t, notificationSystemAllowedRoutes, len(want),
+		"allow-list must have exactly %d entries — add a test if you add a route", len(want))
+}

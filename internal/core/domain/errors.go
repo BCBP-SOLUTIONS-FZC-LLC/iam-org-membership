@@ -33,6 +33,9 @@ var (
 	ErrOptimisticLockConflict     = errors.New("optimistic_lock_conflict")
 	ErrDependencyUnavailable      = errors.New("dependency_unavailable")
 	ErrNoMutableField             = errors.New("no_mutable_field")
+	// ErrFeatureNotEntitled is a 403: the tenant's effective entitlements do
+	// not include the feature (e.g. custom_branding=none on a logo upload).
+	ErrFeatureNotEntitled = errors.New("feature_not_entitled")
 
 	// Not-found (§17 404 family)
 	ErrTenantNotFound     = errors.New("tenant_not_found")
@@ -81,6 +84,10 @@ var (
 	ErrInvalidRole                  = errors.New("invalid_role")
 	ErrInvalidPlan                  = errors.New("invalid_plan")
 	ErrInvalidRealmType             = errors.New("invalid_realm_type")
+	// Logo confirm (P-37): the object is missing, or its type or size is not
+	// what presign allowed.
+	ErrLogoObjectNotFound = errors.New("logo_object_not_found")
+	ErrInvalidLogoObject  = errors.New("invalid_logo_object")
 	// ErrInvalidTargetPlan is returned by I-18 plan-change-check when the
 	// target_plan query param is absent or not a recognised plan code
 	// (starter | pro | enterprise). Maps to 400 Bad Request (CD-20).

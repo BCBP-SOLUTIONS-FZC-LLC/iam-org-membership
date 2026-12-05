@@ -317,7 +317,7 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 	// I-8 lookup sees the new owner grant (LLD §5.4 O-7 step 6).
 	if s.cache != nil {
 		_ = s.cache.Delete(ctx, cacheKeyTenant(tenantID))
-		_ = s.cache.Delete(ctx, cacheKeyMemberships(tenantID, newOwnerUserID))
+		_ = s.cache.Delete(ctx, cacheKeyMemberships(tenantID, newOwnerUserID), cacheKeyRoster(tenantID))
 	}
 	return tr, nil
 }
