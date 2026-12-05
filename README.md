@@ -736,11 +736,11 @@ Nine workflow files:
 | Container | Image | Host port(s) | Purpose |
 |---|---|---|---|
 | `app` | built from local `Dockerfile` | `8080`, `9090` | This service itself, when run via `docker compose up` rather than `make run` |
-| `postgres` | `postgres:17-alpine` | `5534 → 5432` | Primary store |
-| `pgbouncer` | `edoburu/pgbouncer:latest` | `5533 → 5432` | Transaction-pooling proxy in front of `postgres` |
-| `redis` | `valkey/valkey:8-alpine` | `6380 → 6379` | Advisory cache |
-| `floci` | `floci/floci:2.1.0-compat` | `4567 → 4566` | SNS/SQS/Glue Schema Registry (all services free/always-on) |
-| `floci-ui` | `floci/floci-ui:0.5.0` | `4500 → 4500` | Web console for `floci` — http://localhost:4500 |
+| `postgres` | `postgres:19-alpine` | `5534 → 5432` | Primary store |
+| `pgbouncer` | `edoburu/pgbouncer:v1.26.1-p0` | `5533 → 5432` | Transaction-pooling proxy in front of `postgres` |
+| `redis` | `valkey/valkey:9.2.1-alpine` | `6380 → 6379` | Advisory cache |
+| `floci` | `floci/floci:2.6.0-compat` | `4567 → 4566` | SNS/SQS/Glue Schema Registry (all services free/always-on) |
+| `floci-ui` | `floci/floci-ui:0.10.0` | `4500 → 4500` | Web console for `floci` — http://localhost:4500 |
 
 `make docker-up` only starts `postgres`/`pgbouncer`/`redis`/`floci`/`floci-ui` — not `app` — so local dev typically still runs the service via `make run` for fast rebuilds. Host ports are deliberately offset from sibling `iam-user-profile2`'s (5433/5434/6379/4566) so both stacks can run side-by-side.
 

@@ -68,7 +68,7 @@ const (
 func wiringDB(t *testing.T) (appDSN, migratorDSN string) {
 	t.Helper()
 	ctx := context.Background()
-	c, err := tcpostgres.Run(ctx, "postgres:17-alpine",
+	c, err := tcpostgres.Run(ctx, "postgres:19-alpine",
 		tcpostgres.WithDatabase("org_membership"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("testpassword"),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	require.NoError(t, err)

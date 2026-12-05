@@ -75,7 +75,7 @@ services:
       start_period: 30s
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       # The superuser is a separate role: scripts/init-db.sql creates the
       # RLS-bound app role and the BYPASSRLS migrator. A superuser bypasses
@@ -88,7 +88,7 @@ services:
       # postgres so both services can run side-by-side on the host.
       - "5534:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d org_membership"]
@@ -97,7 +97,7 @@ services:
       retries: 5
 
   redis:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:9.2.1-alpine
     ports:
       # Host 6380 → container 6379. 6379 is claimed by iam-user-profile2's
       # Valkey so both services can run side-by-side.
@@ -110,7 +110,7 @@ services:
       
 
   pgbouncer:
-    image: edoburu/pgbouncer:latest
+    image: edoburu/pgbouncer:v1.26.1-p0
     ports:
       # Host 5533 → container 5432. 5433 is claimed by iam-user-profile2's
       # PgBouncer so both services can run side-by-side.
@@ -142,7 +142,7 @@ services:
     # the free tier, so this single service covers SNS + SQS + Glue with no
     # Pro tier / auth token needed — scripts/init-floci.sh provisions both
     # Glue registries and all 13 produced schemas alongside the SNS/SQS topology.
-    image: floci/floci:2.1.0-compat
+    image: floci/floci:2.6.0-compat
     ports:
       # Host 4567 → container 4566. 4566 is claimed by iam-user-profile2's
       # own emulator instance so both services can run side-by-side.
@@ -192,7 +192,7 @@ services:
     # counts — good for visually confirming an event landed in the right
     # queue — but does not (yet) show message bodies or SNS
     # topics/subscriptions; use the CLI cookbook in test.md for that.
-    image: floci/floci-ui:0.9.0
+    image: floci/floci-ui:0.10.0
     ports:
       - "4500:4500"
     environment:
