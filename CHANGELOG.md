@@ -6,6 +6,13 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Changed (2026-12-06 — docs alignment: endpoint count 49, LLD v2.75, migration 000013, RFC 9457 cache-key update)
+
+- **Active endpoint count corrected to 49** in README, `.claude/CLAUDE.md`, LLD §5 formula, and LLD §5.1 live-total arithmetic. Previous claims of 45 (LLD formula), 48 (CLAUDE.md), and 45 (README) all predated I-21 (rev 2.72), P-36/P-37 (rev 2.73), and CR-4; the router now registers 49 routes when all optional handlers are wired. README section headers corrected: Public routes (22) → (24), Internal routes (17) → (19).
+- **LLD version aligned to v2.75** across all docs: README (×3), ARCHITECTURE.md, `.claude/CLAUDE.md` (×2), `.claude/architecture.md`. Previously held stale values v2.54, v2.71, v2.73, v2.74.
+- **Migration `000013_tenant_logo_key` documented** in LLD §4.4 migration prose and `.claude/CLAUDE.md` Data Model section. LLD §4.4 historical squash note updated to clarify that `000013` was reused for the live logo-key migration.
+- **`.claude/api-caching-events.md` updated:** RFC 9457 / `application/problem+json` replaces stale `gincommon.ErrorResponse` reference on line 16; `om:tenant` cache key table entry now lists P-37 logo confirm as an eviction trigger and adds `logo_key`/`branding_enabled` to the value description. CLAUDE.md endpoint list adds CR-4 to the internal ID range.
+
 ### Added (2026-12-05 — Notification hand-off: I-21 member list, I-17 branding fields, `notification-router` admission, LLD rev 2.72)
 
 - **I-21 `GET /api/v1/internal/tenants/:id/members?tenant_role=&department_id=&status=active&cursor=&limit=`** (Notification C-IAM-5, decision: one route). Active members' `{items:[{user_id}], next_cursor?}` ordered by `user_id`, for the Notification router's role and department recipients. At most one of `tenant_role` (`tenant_owner`|`tenant_admin`|`tender_admin`) and `department_id`; neither returns every active member; both is `400 conflicting_member_filters`; any other role `400 invalid_tenant_role`; `status` accepts only `active` (`400 invalid_status_filter`); `404 tenant_not_found`. Keyset `cursor`, `limit` 1..100 (default 50). Registered on the `tenantScoped` group (path tenant is the RLS tenant); `iam-system` principal, so no new app-layer principal. New `TenantRosterService`/`TenantRosterHandler`, `port.TenantRosterReader` (`MembershipRepository.ListRoster`, one query with roles and department ids per active member).

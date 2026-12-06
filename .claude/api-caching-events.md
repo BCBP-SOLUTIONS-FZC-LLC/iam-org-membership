@@ -13,7 +13,7 @@
 | `/api/v1/operator/*` | Human operators / operator tooling | Gateway validates JWT, asserts `platform_operator` Keycloak role | **Separate operator ingress** — unreachable from public tenant Envoy (§16 C1 defense-in-depth) |
 | `/api/v1/public/*` (PUB-1 only) | Anonymous, pre-login browser | **None** — no JWT, no gateway headers; registered on the engine outside the protected group (no `RequireAuth`, no GUC-bridge, PUBRES-1) | Public Envoy, `ext_authz` bypass (platform config pending, LLD §16 OQ-10) |
 
-- Content type `application/json`. Timestamps RFC 3339 UTC. Errors via `gincommon.ErrorResponse`.
+- Content type `application/json` (success) / `application/problem+json` (errors — RFC 9457; see `docs/errors.md`). Timestamps RFC 3339 UTC.
 - Mutation responses echo `record_version` + `updated_at` for optimistic-lock round-tripping.
 - Input validation (`provisioning_service.go`): `slug` length 3–63 + `^[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])?$`; `default_locale` structural BCP-47 check `^[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8})*$`; enums; UUIDs at handler layer. No `keycloak_group_name` validation here any more — group names arrive read-only from Group Mapping Service (see `operations.md` §10.3).
 
@@ -165,7 +165,7 @@ AWS ElastiCache Valkey via `go-redis/v9`. **Advisory only** — Postgres is sour
 |---|---|---|---|
 | `om:memberships:{tenant}:{user}` | JSON of full I-8 response + `plan_gen` (not returned) | 300 s ±30 s jitter (CACHE-4) | any membership/role/dept write for this user; §8.9 user-deletion cascade; a `PlanCatalogChanged` for the tenant's plan, by generation mismatch (CACHE-11) |
 | `om:plans:gen:{plan}` | Event id of the plan's last `PlanCatalogChanged` — read in the same `MGET` as `om:memberships`; an entry stamped with another value is a miss (CACHE-11, LLD rev 2.39) | 24 h | Set by `CatalogConsumer`; never deleted |
-| `om:tenant:{tenant}` | JSON tenant (plan, locale, flags) | 600 s | `PATCH /tenants/:id` (P-2); I-2; every committed `tenant-orgm-q`/`billing-orgm-q` projection (post-commit, with `om:locale` + `om:seat_usage`, LLD rev 2.53) |
+| `om:tenant:{tenant}` | JSON tenant (plan, locale, flags, logo_key, branding_enabled) | 600 s | `PATCH /tenants/:id` (P-2); I-2; P-37 logo confirm (evicts after TenantSettingChanged commit, CACHE-6); every committed `tenant-orgm-q`/`billing-orgm-q` projection (post-commit, with `om:locale` + `om:seat_usage`, LLD rev 2.53) |
 | `om:roster:{tenant}` | I-21 whole active roster: `[{user_id, roles, department_ids}]`; filters and cursor applied in memory (one DEL retires every filter/page) | 60 s | every membership add/remove/status change, tenant-role grant/revoke/cascade, dept-membership write, owner reassign, JIT assign, GDPR wipe (evicted beside `om:members`) |
 | `om:members:{tenant}:{limit}` | P-4 page-1 only (cursorless), `limit=50` only (CACHE-10) | 120 s | any membership add/remove/update for tenant (CACHE-7) |
 | `om:dept_members:{tenant}:{dept}` | JSON dept member list | 120 s | any dept_memberships write for tenant+dept |
