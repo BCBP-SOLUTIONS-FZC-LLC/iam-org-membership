@@ -14,7 +14,7 @@ package postgres
 //  5. The Scan itself fails → early nil,err return (line 26-28).
 //
 // We use the existing fakeRow helper (fakes_test.go, same package) whose
-// Scan copies values via reflection — all 26 tenantSelectColumns must be
+// Scan copies values via reflection — all 27 tenantSelectColumns must be
 // provided in the exact order the function declares them.
 
 import (
@@ -37,8 +37,8 @@ import (
 //	cancelled_at, suspension_source, last_event_at,
 //	realm_id, realm_type, keycloak_shard, mfa_freshness_seconds,
 //	local_accounts_enabled, realm_sync_pending, default_locale,
-//	licensed_seats, ownerless_since, residency_mode,
-//	record_version, created_at, updated_at, deleted_at  (26 total)
+//	licensed_seats, ownerless_since, residency_mode, logo_key,
+//	record_version, created_at, updated_at, deleted_at  (27 total)
 func minimalTenantRow(overrides ...func(vals []any)) []any {
 	id := uuid.New()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -78,6 +78,8 @@ func minimalTenantRow(overrides ...func(vals []any)) []any {
 		(*time.Time)(nil),
 		// residency_mode (index 21) — string default 'standard'
 		string(domain.ResidencyModeStandard),
+		// logo_key (index 22, *string)
+		(*string)(nil),
 		// record_version (index 22)
 		int64(1),
 		// created_at, updated_at (indexes 23, 24)
@@ -211,7 +213,7 @@ func TestScanTenant_AllTimeFieldsPopulated(t *testing.T) {
 		v[9] = &now  // cancelled_at
 		v[11] = &now // last_event_at
 		v[20] = &now // ownerless_since
-		v[25] = &now // deleted_at
+		v[26] = &now // deleted_at
 	})
 	row := &fakeRow{values: vals}
 	got, err := scanTenant(row)

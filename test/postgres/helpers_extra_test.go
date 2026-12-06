@@ -40,6 +40,7 @@ import (
 // the RLS-enforcing appPool.
 type testFixtures struct {
 	auditEnq *auditoutbox.Enqueuer // platform-audit Enqueuer behind the fixtures' TxRunner
+	txRunner port.TxRunner         // the fixtures' real TxRunner (outbox + audit injected)
 
 	appPool *pgcommon.Pool
 	rawPool *dbseed.Pool
@@ -223,6 +224,7 @@ func buildTestFixtures(t testing.TB) *testFixtures {
 	fx.AuthZ = service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, nil)
 	fx.Tenant = service.NewTenantService(tenants, nil, fx.RP).WithTxRunner(txRunner)
 	fx.auditEnq = auditEnq
+	fx.txRunner = txRunner
 	fx.Department = service.NewDepartmentService(catalogDepts, tenantDepts, nil)
 	fx.RoleLabel = service.NewRoleLabelService(labels, nil)
 	fx.SubscriptionLapse = service.NewSubscriptionLapseService(sysTenants, 30) // SUBSCRIPTION_GRACE_DAYS default

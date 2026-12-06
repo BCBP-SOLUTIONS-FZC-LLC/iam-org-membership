@@ -75,6 +75,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 | P-31 | `DELETE /tenants/:id/invitations/:invitation_id` | Revoke a still-pending invitation |
 | P-34 | `POST /tenants/:id/members/:user_id/reset-mfa` | Reset a member's MFA via Realm Provisioner — **fail-closed**; `tenant_owner`-only when the target holds `tenant_owner`/`tenant_admin` |
 | P-35 | `GET /me/session-context` | The signed-in user's own tenant context for the frontend: `tenant_id`, `roles`, `departments` [`{id, level}`], `plan`, `feature_flags`, `read_only` (the values AuthZ Enrichment injects as headers), plus `mfa_freshness_seconds`, `locale`, `slug` (rev 2.45), `read_only_until` (cancelled tenants only, rev 2.58). No parameters — the caller is `x-tenant-id`/`x-user-id`. Reads the I-8 projection + `om:tenant` caches; `404` with no membership, `403 MEMBER_SUSPENDED` for a suspended member |
+| P-36 / P-37 | `POST /tenants/:id/branding/logo/presign` · `…/confirm` | Tenant logo upload (rev 2.73): presign a PUT (png/jpeg only (no webp: Outlook desktop cannot render it in email; no SVG), ≤ 1 MB), upload, confirm (HEAD, store `logo_key`, event + audit). `tenant_owner`/`tenant_admin`; `403 feature_not_entitled` when the effective `custom_branding` is `none`. P-1 and I-17 return `logo_key` and `branding_enabled` |
 
 *Retired, never reused:* P-14/15/16/17/29 (group-mapping admin CRUD → Group Mapping Service), P-18/19/20/32/33 (delegation → Delegation Service), P-21/22/23 (tender ACL → Tender ACL Service).
 
@@ -88,7 +89,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 | I-4 | `PATCH /tenants/:id/members/:user_id` | Event Consumer | Update membership status from a Keycloak lifecycle event |
 | I-5 | `DELETE /tenants/:id/members/:user_id` | Event Consumer | Soft-delete on Keycloak `USER_DELETE` — not delegate-impact gated, never refused (DEC-1, TM-12) |
 | I-8 | `GET /users/:id/memberships` | **AuthZ Enrichment (hot path)**; LLM Workers as `llm-system` (I-8 only, LLD rev 2.69) | Full membership context for header injection — four-table join |
-| I-9 | `GET /tenants/:id/locale` | LLM Service | Tenant default locale for prompt assembly |
+| I-9 | `GET /tenants/:id/locale` | LLM Service; Notification router (`notification-system`) | Tenant default locale for prompt assembly |
 | I-10 | `POST /tenants/:id/dept-memberships` | Event Consumer | SAML group assertion → dept memberships + additive tenant-role grants |
 | I-11 | `GET /tenants/:id/seat-usage` | Billing | Same handler as P-27; pre-check before seat reduction |
 | I-13 | `POST /tenants/:id/tenders/:tender_id/assignee-override` | Workflow Service | Validate-and-emit for node reassignment — persists nothing; actor must hold `tender_admin`, `tenant_admin`, or `tenant_owner` (TND-Q4) |
@@ -98,6 +99,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 | I-17 | `GET /tenants/:id/plan-context` | Entitlements Service | Tenant plan context — `{plan, status, licensed_seats, feature_flags, residency_mode, record_version}` + `trial_ends_at` (trial only, omitted otherwise) from `om:tenant` cache; `feature_flags[]` is the per-tenant O-4 override delta, merged by commercial-entitlements with plan baseline for the effective set (CD-13) |
 | I-18 | `GET /tenants/:id/plan-change-check?target_plan=` | Billing Service | Pre-flight check for a plan change — `{allowed, blockers[]}`, current blocker: `sso_configured` (CD-20) |
 | I-19 | `GET /tenants/:id/members/:user_id/eligibility?department_id=&required_level=` | Workflow Services | Assignee eligibility — `{eligible, reason, role_level}`; active member, department active, level ≥ required (preparator < reviewer < approver); uncached |
+| I-21 | `GET /api/v1/internal/tenants/:id/members?tenant_role=&department_id=&status=active&cursor=&limit=` | Notification Router (`notification-system`, LLD rev 2.74) | Active member `user_id`s by tenant role (`tenant_owner`/`tenant_admin`/`tender_admin`) or department, or all; at most one filter (both → 400); `{items:[{user_id}], next_cursor?}`; cached 60 s as the whole roster (`om:roster:{tenant}`) |
 | I-20 | `GET /api/v1/internal/tenants/:id/departments` | Tender Service | List **active** departments for a tenant — service-to-service department-name lookup for workflow node assignment (Tender HLD §14.1). Active-only filter applied server-side; uncached; path `:id` bound as the RLS tenant via `BindPathTenant`. `iam-system` only. Metric: `iam_org_membership_department_list_total{result}`. |
 | CR-4 | `POST /trial-eligibility` | Signup BFF | Pre-signup email-hash gate — checks whether the HMAC-SHA256 hex of the owner's lower-cased email has already been used for a trial (`trial_signup_ledger`). `200` eligible; `409 TRIAL_ALREADY_USED` already used. No path tenant (pre-tenant). |
 
@@ -189,6 +191,7 @@ iam-org-membership/
 │           ├── groupmappingclient/     # Group Mapping Service HTTP client — I-10 JIT resolution (fails open)
 │           ├── delegationcheck/        # Delegation Service HTTP client — §8.8.4 dept-scope precision lookup (fails open)
 │           ├── tokenservice/           # Token Service HTTP client — AUTH-9/IB-3 service-account-not-grantable check (fails open)
+│           ├── s3/                     # port.TenantLogoStore — presigned tenant-logo PUT, HEAD at confirm (rev 2.73)
 │           ├── auditrecorder/          # port.AuditRecorder over platform-audit's auditoutbox.Enqueuer — AL-5 entries into pending_audit_entries on the business tx; LoadConfig (AUDIT_*)
 │           ├── httpx/                  # Shared otelhttp-instrumented http.Client factory — httpx.NewClient(timeout) is built by all 6 outbound clients above; otelhttp.NewTransport handles traceparent injection + client-span emission, and the transport forwards x-request-id
 │           └── metrics/                # registry.go (Tier-1/Tier-2 shared collectors from the Platform Observability Registry) + business.go (Tier-3 iam_org_membership_* collectors)
@@ -613,6 +616,7 @@ docker compose exec postgres psql -U org_membership_app -d org_membership -c \
 | `TOKEN_SERVICE_BASE_URL` / `TOKEN_SERVICE_TIMEOUT_MS` | — / `1000` | AUTH-9/IB-3 service-account-not-grantable check (P-6/I-3 invite/register, P-10/P-28 role-grant) — fails open, degrading to allow (structural composite-FK bar, TR-8/DM-4, is the primary guarantee) |
 | `AUDIT_LOG_BASE_URL` / `AUDIT_LOG_TIMEOUT` / `AUDIT_SOURCE_SERVICE` / `AUDIT_CALLER_DOMAIN` | — / `5s` / `iam-org-membership` / `iam` | platform-audit outbox mode. AL-5 entries for `config.tenant_setting.changed` (P-2, O-4), `invitation.created`/`invitation.revoked` (P-6/P-31) and `invitation.expired` (invitation-expiry CronJob) are written to `pending_audit_entries` in the business transaction and delivered at-least-once by the audit runner on the sysPool; an Audit Log outage never fails a request — entries queue. Unset `AUDIT_LOG_BASE_URL` disables delivery (entries still queue; `PlatformAuditDeliveryDisabled`). `AUDIT_LOG_TIMEOUT` is a Go duration (replaces `AUDIT_LOG_TIMEOUT_MS`); other `AUDIT_*` keep platform-audit's defaults |
 | `INVITATION_EXPIRY_DAYS` | `7` | Must equal Keycloak's invite action-token lifespan |
+| `BRANDING_S3_BUCKET` / `BRANDING_PRESIGN_EXPIRY_SECONDS` | (empty) / `300` | Tenant logo bucket (LLD rev 2.73): P-36 presigns a PUT under `tenants/<tenant_id>/branding/`, P-37 HEADs and deletes there. Unset: P-36/P-37 answer 503 `dependency_unavailable` (reads unaffected); production refuses to start, staging warns. TTL 30..900 s. Pod role needs `TenantLogoObjects` in `deploy/iam/policy.json` |
 | `SUBSCRIPTION_GRACE_DAYS` | `30` | I-16's cancellation-to-suspension threshold — this service owns the math so RP's sweep never keeps a second copy of the rule. Also sets P-1/P-35 `read_only_until` (`cancelled_at + SUBSCRIPTION_GRACE_DAYS`) |
 | `SHARED_TRIAL_REALM` | `trial` | Name of the shared Keycloak trial realm: I-1 records it for new trial tenants and `TrialReactivated` resets a tenant to it after a revert, so PUB-1 names it. Must equal Realm Provisioner's `SHARED_TRIAL_REALM`. Empty means `trial` (LLD rev 2.64) |
 | `MAX_LIFECYCLE_EVENT_SKEW_SECONDS` | `300` | EVT-15 future-time clamp |
@@ -733,10 +737,10 @@ Nine workflow files:
 |---|---|---|---|
 | `app` | built from local `Dockerfile` | `8080`, `9090` | This service itself, when run via `docker compose up` rather than `make run` |
 | `postgres` | `postgres:19-alpine` | `5534 → 5432` | Primary store |
-| `pgbouncer` | `edoburu/pgbouncer:latest` | `5533 → 5432` | Transaction-pooling proxy in front of `postgres` |
-| `redis` | `valkey/valkey:8-alpine` | `6380 → 6379` | Advisory cache |
-| `floci` | `floci/floci:2.1.0-compat` | `4567 → 4566` | SNS/SQS/Glue Schema Registry (all services free/always-on) |
-| `floci-ui` | `floci/floci-ui:0.5.0` | `4500 → 4500` | Web console for `floci` — http://localhost:4500 |
+| `pgbouncer` | `edoburu/pgbouncer:v1.26.1-p0` | `5533 → 5432` | Transaction-pooling proxy in front of `postgres` |
+| `redis` | `valkey/valkey:9.2.1-alpine` | `6380 → 6379` | Advisory cache |
+| `floci` | `floci/floci:2.6.0-compat` | `4567 → 4566` | SNS/SQS/Glue Schema Registry (all services free/always-on) |
+| `floci-ui` | `floci/floci-ui:0.10.0` | `4500 → 4500` | Web console for `floci` — http://localhost:4500 |
 
 `make docker-up` only starts `postgres`/`pgbouncer`/`redis`/`floci`/`floci-ui` — not `app` — so local dev typically still runs the service via `make run` for fast rebuilds. Host ports are deliberately offset from sibling `iam-user-profile2`'s (5433/5434/6379/4566) so both stacks can run side-by-side.
 
@@ -811,6 +815,7 @@ Reads (I-8 hot path, list endpoints, I-15) have **no** synchronous cross-service
 | **Billing** | I-11 (same handler as P-27), I-18 | Seat-usage pre-check before a seat-reduction plan change; SSO-downgrade guard before committing a plan change (CD-20) |
 | **Entitlements Service** | I-17 | Tenant plan context (`plan`, `status`, `licensed_seats`, `feature_flags`, `residency_mode`, `trial_ends_at`) for re-deriving effective entitlement set after billing/tenant events; `feature_flags[]` merged with plan baseline by commercial-entitlements; O-4 triggers `TenantSettingChanged` → `tenant-entitlements-q` → Recompute (CD-13) |
 | **LLM Workers** (`llm-workers`, principal `llm-system`) | I-8 | Re-read a principal's memberships before each section, with no user request in hand (LLD rev 2.69); `llmSystemAllowedRoutes` limits it to I-8 |
+| **Notification router** (`notification-router`, principal `notification-system`) | I-21, I-17, I-9, I-8 | Recipients by role/department, tenant status/plan/branding, locale, a user's tenants (LLD rev 2.74); `notificationSystemAllowedRoutes` limits it to those four routes, 403 elsewhere (I-11 included, CD-54) |
 | **LLM Ingestion Service** | I-9 | Tenant default locale for prompt assembly |
 | **Workflow Service** | I-13, I-19 | Validate-and-emit on tender assignee override — persists nothing here; assignee eligibility read (default assignees at publish, overrides, reassignment, delegation reroute) |
 | **Tender ACL Service** | I-15 | Grant-time membership-existence check (replaces composite FK lost across DB split) |
@@ -833,7 +838,7 @@ Reads (I-8 hot path, list endpoints, I-15) have **no** synchronous cross-service
 | **Audit Log Service** | `membership-audit-q` | Catch-all — all 10 membership events + `TenantCreated`, `TrialStarted` on `iam.tenant.events` |
 | **AuthZ Enrichment** | `membership-authz-q` | `DepartmentMembership*`, `TenantRole*`, `MembershipRevoked` — cache invalidation for `om:memberships:{tenant}:{user}` |
 | **Realm Provisioner** | `membership-realm-q` | `DepartmentMembershipGranted`/`LevelChanged`, `TenantRoleGranted`/`Revoked` — add/drop `requires-mfa` realm role |
-| **Notification** | `membership-notification-q` | `DepartmentMembership*`, `TenantRole*` — user/admin emails |
+| **Notification** | `membership-notification-q` | `DepartmentMembership*`, `TenantRole*`, `MFAReset`, `MembershipRevoked`, `TenantMembershipsPurged` — emails, push/chat cleanup |
 | **Workflow Service** | `membership-workflow-q` | `TenderAssigneeOverridden`, `DepartmentMembership*`, `TenantStateChanged`, `MembershipRevoked`, `TenantMembershipsPurged` — assignee reconciliation + tenant-state pause/resume/terminate + removed-user cleanup + tenant purge |
 | **Entitlements Service** | `membership-entitlements-q` | `TenantMembershipsPurged` only (CD-25) — purge per-tenant snapshots on offboarding |
 | **Usage & Metering** | `membership-usage-q` | `TenantMembershipsPurged` only (CD-25) — purge raw usage events on offboarding |

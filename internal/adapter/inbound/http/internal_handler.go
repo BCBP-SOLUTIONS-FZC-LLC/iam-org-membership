@@ -27,7 +27,7 @@ import (
 //
 // All internal routes are gated by RequireInternalCaller (RLS-5, IAPI-2,
 // AUTH-5): iam-system on every route, commercial-system on I-11/I-17/I-18,
-// llm-system on I-8.
+// llm-system on I-8, notification-system on I-21/I-17/I-9/I-8.
 type InternalHandler struct {
 	provisioning      *service.ProvisioningService
 	authz             *service.AuthZService
@@ -282,13 +282,13 @@ type internalAddMemberRequest struct {
 // AddMember is I-3 — Realm Provisioner REGISTER webhook.
 //
 // @Summary      I-3 — Accept invitation / plain add (Realm Provisioner webhook)
-// @Description  §8.10 acceptance leg. If a matching pending_invitations row exists (by keycloak_user_id or email), flip to accepted and materialise tenant_membership + queued initial_tenant_roles/initial_dept_mappings in one tx (PI-4). Otherwise plain add. PI-10 idempotent via uq_tm_active_user.
+// @Description  §8.10 acceptance leg. If a matching pending_invitations row exists (by keycloak_user_id or email), flip to accepted and materialise tenant_membership + queued initial_tenant_roles/initial_dept_mappings in one tx (PI-4). Otherwise plain add. PI-10 idempotent via uq_tm_active_user. The 201 body additively carries invited_by (the inviter's Keycloak sub) when this call accepted an invitation; absent on plain add / replay.
 // @Tags         internal
 // @Accept       json
 // @Produce      json
 // @Param        id       path      string                       true  "Tenant UUID"  format(uuid)
 // @Param        request  body      InternalAddMemberRequest     true  "Register payload"
-// @Success      201      {object}  MembershipItemResponse
+// @Success      201      {object}  InternalAddMemberResponse
 // @Failure      400      {object}  ProblemResponse
 // @Failure      403      {object}  ProblemResponse
 // @Security     UserID
@@ -314,17 +314,23 @@ func (h *InternalHandler) AddMember(c *gin.Context) {
 	if kcID == uuid.Nil {
 		kcID = req.UserID
 	}
-	mem, err := h.invitation.AddFromRegister(c.Request.Context(), tenantID, req.UserID, kcID, req.Email)
+	mem, invitedBy, err := h.invitation.AddFromRegisterWithInviter(c.Request.Context(), tenantID, req.UserID, kcID, req.Email)
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{
+	body := gin.H{
 		"tenant_id":      mem.TenantID,
 		"user_id":        mem.UserID,
 		"status":         mem.Status,
 		"record_version": mem.RecordVersion,
-	})
+	}
+	if invitedBy != nil {
+		// Additive (C-IAM-2): present only when this call accepted an
+		// invitation; the Event Consumer forwards it to User Profile.
+		body["invited_by"] = *invitedBy
+	}
+	c.JSON(http.StatusCreated, body)
 }
 
 // ── I-10 POST /tenants/:id/dept-memberships ────────────────────────────
@@ -525,7 +531,7 @@ func (h *InternalHandler) GetMFAFreshness(c *gin.Context) {
 // commercialSystemAllowedRoutes in middleware.go.
 //
 // @Summary      I-11 — Seat-usage S2S (Billing pre-check)
-// @Description  Same projection as P-27 but service-to-service (Billing pre-checks before charging for a new seat). Accepts iam-system and commercial-system (CD-19).
+// @Description  Same projection as P-27 but service-to-service (Billing pre-checks before charging for a new seat). Accepts iam-system and commercial-system (CD-19). Notification no longer reads it: its router takes slug, display_name, logo_key, status, plan and residency_mode from I-17 (CD-54), as notification-system.
 // @Tags         internal
 // @Produce      json
 // @Param        id   path      string             true  "Tenant UUID"  format(uuid)
@@ -707,7 +713,7 @@ func (h *InternalHandler) CheckAssigneeEligibility(c *gin.Context) {
 // ── I-17 GET /tenants/:id/plan-context (CD-13) ─────────────────────────
 
 // GetPlanContext is I-17 — tenant plan context for the Entitlements Service.
-// Returns plan, status, licensed_seats, feature_flags, residency_mode,
+// Returns slug, display_name, logo_key (S3 key of the tenant logo, null when none), branding_enabled, plan, status, licensed_seats, feature_flags, residency_mode,
 // record_version, and trial_ends_at (only when status=trial/trial_expired)
 // from the om:tenant cache so the Entitlements Service can re-read a tenant's
 // commercial projection on every event it receives (CD-13, blocking).
@@ -717,7 +723,7 @@ func (h *InternalHandler) CheckAssigneeEligibility(c *gin.Context) {
 // commercialSystemAllowedRoutes in middleware.go.
 //
 // @Summary      I-17 — Tenant plan context (Entitlements Service)
-// @Description  Returns {tenant_id, plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system and commercial-system (CD-19).
+// @Description  Returns {tenant_id, slug, display_name, logo_key (S3 key of the tenant logo, null when none; kept across a plan downgrade), branding_enabled (effective custom_branding is not none — hide logo_key when false), plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system and commercial-system (CD-19).
 // @Tags         internal
 // @Produce      json
 // @Param        id   path      string  true  "Tenant UUID"  format(uuid)
@@ -739,14 +745,23 @@ func (h *InternalHandler) GetPlanContext(c *gin.Context) {
 		HandleError(c, err)
 		return
 	}
+	// branding_enabled is the effective custom_branding entitlement. A plan
+	// downgrade keeps logo_key; readers (Notification) must not show it when
+	// this is false. A Catalog failure reads as false (the logo is hidden).
+	level, _ := h.tenants.EffectiveBranding(c.Request.Context(), t)
 	resp := gin.H{
-		"tenant_id":      t.ID,
-		"plan":           t.Plan,
-		"status":         t.Status,
-		"licensed_seats": t.LicensedSeats,
-		"feature_flags":  t.FeatureFlags,
-		"residency_mode": t.ResidencyMode,
-		"record_version": t.RecordVersion,
+		"tenant_id":    t.ID,
+		"slug":         t.Slug,
+		"display_name": t.Name,
+		// logo_key: S3 object key of the tenant logo (P-37), null when none.
+		"logo_key":         t.LogoKey,
+		"branding_enabled": domain.BrandingEnabled(level),
+		"plan":             t.Plan,
+		"status":           t.Status,
+		"licensed_seats":   t.LicensedSeats,
+		"feature_flags":    t.FeatureFlags,
+		"residency_mode":   t.ResidencyMode,
+		"record_version":   t.RecordVersion,
 	}
 	if t.TrialEndsAt != nil {
 		resp["trial_ends_at"] = t.TrialEndsAt

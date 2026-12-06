@@ -194,6 +194,20 @@ func (s *TenantService) Get(ctx context.Context, tenantID uuid.UUID) (*domain.Te
 	return t, nil
 }
 
+// EffectiveBranding resolves t's custom_branding entitlement:
+// planDefaults(plan).custom_branding overridden by the tenant's
+// feature_flags["custom_branding"] (PLAN-6). A catalog failure is returned
+// with the best level known without the plan (the override alone, else none):
+// writes fail closed on it, reads hide the logo (LLD rev 2.73).
+func (s *TenantService) EffectiveBranding(ctx context.Context, t *domain.Tenant) (domain.BrandingLevel, error) {
+	var plan *domain.Plan
+	var err error
+	if s.plans != nil {
+		plan, err = s.plans.PlanByCode(ctx, t.Plan)
+	}
+	return domain.EffectiveBranding(plan, t.FeatureFlags), err
+}
+
 // GetIncludingOffboarded is the iam-system-only read path for offboarded
 // (soft-deleted) tenants. Used by internal endpoints (I-2 RP cleanup,
 // I-9/I-14 locale/mfa reads) where the caller is iam-system and the tenant
@@ -345,15 +359,6 @@ func (s *TenantService) recordSettingChange(ctx context.Context, updated *domain
 	if !ok || updated == nil {
 		return nil
 	}
-	rc, _ := requestctx.FromContext(ctx)
-	actorID := uuid.Nil
-	ipAddress, userAgent := "", ""
-	if rc != nil {
-		actorID = rc.UserID
-		ipAddress = rc.ClientIP
-		userAgent = rc.UserAgent
-	}
-
 	changed := map[string]any{}
 	if patch.MFAFreshnessSeconds != nil {
 		changed["mfa_freshness_seconds"] = *patch.MFAFreshnessSeconds
@@ -376,6 +381,22 @@ func (s *TenantService) recordSettingChange(ctx context.Context, updated *domain
 		changed["residency_mode"] = entry
 	}
 
+	return recordTenantSettingAudit(ctx, rec, updated, changed)
+}
+
+// recordTenantSettingAudit enqueues one config.tenant_setting.changed entry
+// for the update that produced updated (AL-5). The key is the tenant and the
+// record_version, shared by P-2, O-4 and the logo confirm so none can collide;
+// OccurredAt is the row's updated_at. changed is the metadata (no personal data).
+func recordTenantSettingAudit(ctx context.Context, rec port.AuditRecorder, updated *domain.Tenant, changed map[string]any) error {
+	rc, _ := requestctx.FromContext(ctx)
+	actorID := uuid.Nil
+	ipAddress, userAgent := "", ""
+	if rc != nil {
+		actorID = rc.UserID
+		ipAddress = rc.ClientIP
+		userAgent = rc.UserAgent
+	}
 	occurredAt := updated.UpdatedAt
 	if occurredAt.IsZero() {
 		// OccurredAt must come from the change (platform-audit LLD §5.3

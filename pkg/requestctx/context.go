@@ -75,6 +75,13 @@ func (rc *RequestContext) IsLlmSystem() bool {
 	return rc.HasRole(LlmSystemPrincipal)
 }
 
+// IsNotificationSystem reports whether the caller is the notification-system
+// principal (the Notification router, LLD rev 2.74). Accepted only on I-21,
+// I-17, I-9 and I-8.
+func (rc *RequestContext) IsNotificationSystem() bool {
+	return rc.HasRole(NotificationSystemPrincipal)
+}
+
 type requestIDKey struct{}
 
 // WithRequestID returns ctx carrying the request's correlation ID

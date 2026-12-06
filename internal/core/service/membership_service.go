@@ -1006,6 +1006,7 @@ func (s *MembershipService) invalidateMember(ctx context.Context, tenantID, user
 	}
 	_ = s.cache.Delete(context.WithoutCancel(ctx),
 		cacheKeyMembers(tenantID, 50),
+		cacheKeyRoster(tenantID),
 		cacheKeySeatUsage(tenantID),
 		cacheKeyMemberships(tenantID, userID),
 	)

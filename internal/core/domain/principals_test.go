@@ -42,9 +42,17 @@ func TestReservedUUIDs_SyncWithRequestctx(t *testing.T) {
 	assert.Equal(t, "00000000-0000-0000-0000-0000000000d1",
 		reservedLlmSystem.String(),
 		"domain.reservedLlmSystem must match requestctx.LlmSystemSentinelUUID")
+	assert.Equal(t, "00000000-0000-0000-0000-0000000000e1",
+		reservedNotificationSystem.String(),
+		"domain.reservedNotificationSystem must match requestctx.NotificationSystemSentinelUUID")
 }
 
 func TestIsReservedSystemPrincipal_LlmSystem_True(t *testing.T) {
 	assert.True(t, IsReservedSystemPrincipal(uuid.MustParse("00000000-0000-0000-0000-0000000000d1")),
 		"llm-system sentinel must be reserved (LLD rev 2.69)")
+}
+
+func TestIsReservedSystemPrincipal_NotificationSystem_True(t *testing.T) {
+	assert.True(t, IsReservedSystemPrincipal(uuid.MustParse("00000000-0000-0000-0000-0000000000e1")),
+		"notification-system sentinel must be reserved (LLD rev 2.74)")
 }

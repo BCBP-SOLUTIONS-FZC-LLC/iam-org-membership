@@ -38,3 +38,8 @@ llmWorkersCaller:
 # tender-app with the Tender Service: admitted only by pod label (not namespace).
 llmApiCaller:
   enabled: true
+
+# Notification router — C-IAM-5, I-17, I-9, I-8. No Istio in dev; NetworkPolicy is
+# the only gate (pod label app.kubernetes.io/name: notification-router).
+notificationCallers:
+  enabled: true

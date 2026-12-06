@@ -29,7 +29,9 @@
 // TestCommercialSystemAllowedRoutes_StableKeys
 // (internal/adapter/inbound/http/middleware_cd19_test.go): the
 // commercial-system principal may reach I-11, I-17 and I-18 only; by
-// TestLlmSystemAllowedRoutes_StableKeys, the llm-system principal I-8 only.
+// TestLlmSystemAllowedRoutes_StableKeys, the llm-system principal I-8 only; by
+// TestNotificationSystemAllowedRoutes_StableKeys, the notification-system
+// principal (Notification router, LLD rev 2.74) I-21, I-17, I-9 and I-8 only.
 //
 // Run: make helm-access-check (or go test -tags=helm ./test/helm/...).
 // Requires the helm binary on PATH; CI installs it in helm-check.sh.
@@ -89,6 +91,12 @@ var wantPrincipals = map[string][]op{
 	trustDomain + "/ns/llm-workers/sa/llm-workers": {
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
 	},
+	// Notification router — C-IAM-5 members, I-17 plan-context, I-9 locale
+	// (GET, notPaths keep P-4 and O-10 out) and I-8 memberships.
+	trustDomain + "/ns/notification/sa/notification-router": {
+		{Methods: []string{"GET"}, Paths: []string{"*/locale", "*/members", "*/plan-context"}, NotPaths: []string{"/api/v1/operator/*", "/api/v1/tenants/*"}},
+		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
+	},
 	// LLM API (Retrieval & Generation) — I-8 only. Shares tender-app with Tender Service.
 	trustDomain + "/ns/tender-app/sa/llm-retrieval-generation": {
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
@@ -118,6 +126,8 @@ var podScopedNamespaces = map[string][]string{
 	"commercial":  {"commercial-entitlements", "commercial-entitlements-reconciler"},
 	"bff":         {"bff-signup"},
 	"llm-workers": {"llm-workers"},
+	// notification-api and notification-dispatcher must stay out.
+	"notification": {"notification-router"},
 }
 
 func TestAccessMatrix_Staging(t *testing.T) { checkAccessMatrix(t, "values-staging.yaml") }

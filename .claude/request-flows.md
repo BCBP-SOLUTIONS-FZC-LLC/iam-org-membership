@@ -267,7 +267,7 @@ Deliberately **pull, not push** — unlike RP-4's resolution for trial-expiry (�
 
 ```
 RequireAuth → ContextMiddleware → GUCBridge (app.tenant_id = x-tenant-id)
-  → RequireInternalCaller (iam-system / commercial-system allow-list)
+  → RequireInternalCaller (iam-system all; commercial-system / llm-system / notification-system per-route allow-lists)
   → BindPathTenant
        parse :id                         → 400 VALIDATION_ERROR (invalid_uuid)
        x-tenant-id ≠ path tenant?

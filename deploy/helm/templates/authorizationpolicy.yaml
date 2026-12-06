@@ -1,4 +1,4 @@
-{{- if and .Values.commercialCallers.istio.enabled (or .Values.commercialCallers.enabled .Values.workflowCallers.enabled .Values.signupBffCaller.enabled .Values.tenderCaller.enabled .Values.llmWorkersCaller.enabled .Values.llmApiCaller.enabled) }}
+{{- if and .Values.commercialCallers.istio.enabled (or .Values.commercialCallers.enabled .Values.workflowCallers.enabled .Values.signupBffCaller.enabled .Values.tenderCaller.enabled .Values.llmWorkersCaller.enabled .Values.llmApiCaller.enabled .Values.notificationCallers.enabled) }}
 {{- if not .Values.commercialCallers.istio.existingCallerNamespaces }}
 {{- fail "commercialCallers.istio.existingCallerNamespaces is required when the Istio AuthorizationPolicy renders: it is an ALLOW policy, so every caller not listed (gateway, same-namespace IAM services, monitoring) would be denied." }}
 {{- end }}
@@ -36,6 +36,11 @@
 #   LLM Workers → I-8  GET  /api/v1/internal/users/:id/memberships
 #                 (llm-workers ServiceAccount principal only;
 #                 llmSystemAllowedRoutes, rev 2.69)
+#   Notification → C-IAM-5 GET /api/v1/internal/tenants/:id/members
+#                  I-17 GET .../plan-context, I-9 GET .../locale,
+#                  I-8  GET /api/v1/internal/users/:id/memberships
+#                  (notification-router ServiceAccount principal only;
+#                  notificationSystemAllowedRoutes, rev 2.74)
 #   Signup BFF  → I-1  POST /api/v1/internal/tenants (exact path; bff-signup
 #                 ServiceAccount principal only — BFF-1 pod-level admission)
 #               → PUB-1 GET /api/v1/public/tenants/resolve (exact; the slug
@@ -160,6 +165,29 @@ spec:
             principals:
               - "{{ .Values.commercialCallers.istio.trustDomain }}/ns/{{ .Values.llmApiCaller.namespace }}/sa/{{ .Values.llmApiCaller.serviceAccountName }}"
       to:
+        - operation:
+            methods: ["GET"]
+            paths: ["*/memberships"]
+            notPaths: ["/api/v1/tenants/*"]
+    {{- end }}
+    {{- if .Values.notificationCallers.enabled }}
+    # Notification (notification-router SA in notification) — C-IAM-5 members,
+    # I-17 plan-context, I-9 locale, I-8 memberships; GET only (C-IAM-12).
+    # App layer: notification-system principal, notificationSystemAllowedRoutes
+    # (same four routes, rev 2.74).
+    # Admitted by principal, not namespace: notification-api and
+    # notification-dispatcher share the namespace and get nothing. notPaths keep
+    # the public P-4 (/api/v1/tenants/:id/members) and operator O-10
+    # (/api/v1/operator/tenants/:id/members) routes out of the */members match.
+    - from:
+        - source:
+            principals:
+              - "{{ .Values.commercialCallers.istio.trustDomain }}/ns/{{ .Values.notificationCallers.namespace }}/sa/{{ .Values.notificationCallers.serviceAccountName }}"
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["*/members", "*/plan-context", "*/locale"]
+            notPaths: ["/api/v1/tenants/*", "/api/v1/operator/*"]
         - operation:
             methods: ["GET"]
             paths: ["*/memberships"]

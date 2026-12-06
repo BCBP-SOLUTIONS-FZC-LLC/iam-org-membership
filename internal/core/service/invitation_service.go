@@ -457,6 +457,27 @@ func (s *InvitationService) preflightSeatCheck(ctx context.Context, tenantID uui
 // — in that case we still let acceptance proceed (SEAT-3 keeps existing
 // users; only new invites are blocked), matching the LLD's SEAT-4 posture.
 func (s *InvitationService) AddFromRegister(ctx context.Context, tenantID, userID uuid.UUID, keycloakUserID uuid.UUID, email string) (*domain.TenantMembership, error) {
+	return s.addFromRegister(ctx, tenantID, userID, keycloakUserID, email, nil)
+}
+
+// AddFromRegisterWithInviter is AddFromRegister that also reports who sent
+// the invitation this call accepted (C-IAM-2: the Event Consumer forwards it
+// to User Profile as invited_by). invitedBy is nil on every plain-add and on
+// an idempotent replay (the invitation was already accepted by an earlier
+// call, and this call matched none) — the field is advisory, never a gate.
+func (s *InvitationService) AddFromRegisterWithInviter(ctx context.Context, tenantID, userID uuid.UUID, keycloakUserID uuid.UUID, email string) (mem *domain.TenantMembership, invitedBy *uuid.UUID, err error) {
+	var inviter uuid.UUID
+	mem, err = s.addFromRegister(ctx, tenantID, userID, keycloakUserID, email, &inviter)
+	if err != nil {
+		return nil, nil, err
+	}
+	if inviter != uuid.Nil {
+		invitedBy = &inviter
+	}
+	return mem, invitedBy, nil
+}
+
+func (s *InvitationService) addFromRegister(ctx context.Context, tenantID, userID uuid.UUID, keycloakUserID uuid.UUID, email string, inviterOut *uuid.UUID) (*domain.TenantMembership, error) {
 	// AUTH-9 defense-in-depth: reject if the registering subject resolves to
 	// the tenant's automation principal. Skip when keycloakUserID is the zero
 	// UUID (uuid.Nil) — that sentinel means "no Keycloak user linked to this
@@ -606,6 +627,9 @@ func (s *InvitationService) AddFromRegister(ctx context.Context, tenantID, userI
 			if _, err := s.invites.SetStatus(txCtx, tenantID, pending.ID, domain.InviteAccepted, pending.RecordVersion); err != nil {
 				return err
 			}
+			if inviterOut != nil {
+				*inviterOut = pending.InvitedBy
+			}
 			// Apply queued initial tenant roles.
 			for _, code := range pending.InitialTenantRoles {
 				if !code.IsElevated() {
@@ -668,7 +692,7 @@ func (s *InvitationService) AddFromRegister(ctx context.Context, tenantID, userI
 	if s.cache != nil {
 		// CACHE-7: a rejoining user may still have an I-8 entry from before
 		// their removal; evict it along with the list projections.
-		_ = s.cache.Delete(ctx, cacheKeySeatUsage(tenantID), cacheKeyMembers(tenantID, 50), cacheKeyMemberships(tenantID, userID))
+		_ = s.cache.Delete(ctx, cacheKeySeatUsage(tenantID), cacheKeyMembers(tenantID, 50), cacheKeyRoster(tenantID), cacheKeyMemberships(tenantID, userID))
 	}
 	return mem, nil
 }

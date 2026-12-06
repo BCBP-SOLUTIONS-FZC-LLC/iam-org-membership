@@ -37,7 +37,7 @@ const tenantSelectColumns = `
 	cancelled_at, suspension_source, last_event_at,
 	realm_id, realm_type, keycloak_shard, mfa_freshness_seconds,
 	local_accounts_enabled, realm_sync_pending, default_locale,
-	licensed_seats, ownerless_since, residency_mode,
+	licensed_seats, ownerless_since, residency_mode, logo_key,
 	record_version, created_at, updated_at, deleted_at`
 
 func (r *TenantRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Tenant, error) {
@@ -227,6 +227,28 @@ func (r *TenantRepository) Insert(ctx context.Context, t *domain.Tenant) (*domai
 		return nil, false, err
 	}
 	return out, wasCreated, nil
+}
+
+// SetLogoKey is P-37's write (LLD rev 2.73): the logo key only, no version
+// predicate (last writer wins); the touch trigger bumps record_version.
+func (r *TenantRepository) SetLogoKey(ctx context.Context, id uuid.UUID, key string) (*domain.Tenant, error) {
+	var out *domain.Tenant
+	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+		row := tx.QueryRow(ctx, `UPDATE tenants SET logo_key = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING `+tenantSelectColumns, id, key)
+		found, scanErr := scanTenant(row)
+		if scanErr != nil {
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				return domain.NewError(domain.ErrTenantNotFound, "tenant not found")
+			}
+			return scanErr
+		}
+		out = found
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ListSubscriptionLapses is I-16 (§16 RP-C3). Cross-tenant — must be called

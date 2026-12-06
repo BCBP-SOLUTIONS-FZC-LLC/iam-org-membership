@@ -97,7 +97,7 @@ services:
       retries: 5
 
   redis:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:9.2.1-alpine
     ports:
       # Host 6380 → container 6379. 6379 is claimed by iam-user-profile2's
       # Valkey so both services can run side-by-side.
@@ -110,7 +110,7 @@ services:
       
 
   pgbouncer:
-    image: edoburu/pgbouncer:latest
+    image: edoburu/pgbouncer:v1.26.1-p0
     ports:
       # Host 5533 → container 5432. 5433 is claimed by iam-user-profile2's
       # PgBouncer so both services can run side-by-side.
@@ -142,7 +142,7 @@ services:
     # the free tier, so this single service covers SNS + SQS + Glue with no
     # Pro tier / auth token needed — scripts/init-floci.sh provisions both
     # Glue registries and all 13 produced schemas alongside the SNS/SQS topology.
-    image: floci/floci:2.1.0-compat
+    image: floci/floci:2.6.0-compat
     ports:
       # Host 4567 → container 4566. 4566 is claimed by iam-user-profile2's
       # own emulator instance so both services can run side-by-side.
@@ -192,7 +192,7 @@ services:
     # counts — good for visually confirming an event landed in the right
     # queue — but does not (yet) show message bodies or SNS
     # topics/subscriptions; use the CLI cookbook in test.md for that.
-    image: floci/floci-ui:0.9.0
+    image: floci/floci-ui:0.10.0
     ports:
       - "4500:4500"
     environment:

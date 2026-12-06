@@ -34,6 +34,16 @@
       ]
     },
     {
+      "Sid": "TenantLogoObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "${branding_bucket_arn}/tenants/*/branding/*"
+    },
+    {
       "Sid": "GlueSchemaRegistryReadOnly",
       "Effect": "Allow",
       "Action": [
