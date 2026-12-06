@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/inbound/http/apierrors"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/pkg/requestctx"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -983,7 +985,8 @@ func (h *InternalHandler) CheckTrialEligibility(c *gin.Context) {
 // @Router       /internal/tenants/{id}/departments [get]
 func (h *InternalHandler) ListDepartments(c *gin.Context) {
 	if h.departments == nil {
-		c.JSON(http.StatusNotImplemented, gin.H{"error": "department service not configured"})
+		gincommon.AbortWithProblem(c, problem.NewNotImplementedError("department service not configured").
+			WithCode(apierrors.CodeDepartmentServiceUnavailable))
 		return
 	}
 	tenantID, err := parseTenantIDParam(c)

@@ -20,7 +20,7 @@ import (
 func startPostgres(t *testing.T, ctx context.Context) (dsn string, cleanup func()) {
 	t.Helper()
 	c, err := tcpostgres.Run(ctx,
-		"postgres:17-alpine",
+		"postgres:19-alpine",
 		tcpostgres.WithDatabase("org_membership"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("testpassword"),

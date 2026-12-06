@@ -21,6 +21,7 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/inbound/http/apierrors"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
@@ -73,6 +74,8 @@ type RouterConfig struct {
 	// MeHandler serves /api/v1/me/* (P-35, the caller's own session
 	// context). Optional: left nil, no /me route is registered.
 	MeHandler *MeHandler
+	// OperatorQueryHandler serves the operator console reads O-8..O-10.
+	OperatorQueryHandler *OperatorQueryHandler
 	// PublicHandler serves /api/v1/public/* (PUB-1). Optional: left nil,
 	// no public route is registered.
 	PublicHandler *PublicHandler
@@ -129,6 +132,17 @@ func NewRouter(cfg RouterConfig) *Router {
 	// Return 405 Method Not Allowed (with Allow header) when a path exists
 	// but the HTTP method is not registered, instead of the default 404.
 	r.HandleMethodNotAllowed = true
+
+	// RFC 9457 §4.2: unregistered routes and disallowed methods must return
+	// application/problem+json, not Gin's default plain-text bodies.
+	r.NoRoute(func(c *gin.Context) {
+		gincommon.AbortWithProblem(c, problem.NewNotFoundError("the requested route does not exist").
+			WithCode(apierrors.CodeRouteNotFound))
+	})
+	r.NoMethod(func(c *gin.Context) {
+		gincommon.AbortWithProblem(c, problem.NewError(problem.TypeMethodNotAllowed,
+			"HTTP method not allowed for this route"))
+	})
 
 	// 1 MB body cap to prevent memory exhaustion via oversized JSON payloads.
 	r.Use(func(c *gin.Context) {
@@ -470,6 +484,14 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	op := v1.Group("/operator", RejectSystemPrincipal(), RequireOperatorRole())
 	op.PATCH("/tenants/:id/feature-flags", operatorH.SetFeatureFlags) // O-4
 	op.POST("/tenants/:id/reassign-owner", operatorH.ReassignOwner)   // O-7
+	// Operator console reads (rev 2.71): O-8 list/search tenants (cross-
+	// tenant, sysPool, no path tenant), O-9 read one tenant's flag overrides,
+	// O-10 list one tenant's active members (both bind the path tenant).
+	if operatorQueryH := cfg.OperatorQueryHandler; operatorQueryH != nil {
+		op.GET("/tenants", operatorQueryH.ListTenants)                       // O-8
+		op.GET("/tenants/:id/feature-flags", operatorQueryH.GetFeatureFlags) // O-9
+		op.GET("/tenants/:id/members", operatorQueryH.ListMembers)           // O-10
+	}
 
 	// Internal /api/v1/internal/* routes — mTLS + iam-system role (RLS-5,
 	// IAPI-2, AUTH-5). NetworkPolicy + Istio AuthorizationPolicy are the

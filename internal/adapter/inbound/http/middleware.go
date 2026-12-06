@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/inbound/http/apierrors"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/pkg/requestctx"
@@ -447,7 +448,7 @@ func RejectSystemPrincipal() gin.HandlerFunc {
 			rc.IsCommercialSystem() || rc.UserID == requestctx.CommercialSystemUUID ||
 			rc.IsLlmSystem() || rc.UserID == requestctx.LlmSystemUUID) {
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("the system principal is accepted only on internal routes").
-				WithCode("INSUFFICIENT_ROLE"))
+				WithCode(apierrors.CodeInsufficientRole))
 			return
 		}
 		c.Next()
@@ -466,7 +467,7 @@ func RejectAmbiguousIdentityHeaders() gin.HandlerFunc {
 		for _, h := range identityHeaders {
 			if len(c.Request.Header.Values(h)) > 1 {
 				gincommon.AbortWithProblem(c, problem.NewUnauthorizedError("Ambiguous "+h+" header.").
-					WithCode("AMBIGUOUS_IDENTITY_HEADERS"))
+					WithCode(apierrors.CodeAmbiguousIdentityHeaders))
 				return
 			}
 		}
@@ -491,7 +492,7 @@ func domainErrorToProblem(de *domain.DomainError) *problem.Error {
 		// 400 invalid_role_level (P-10: level not in preparator/reviewer/
 		// approver). The service names the latter in details.code.
 		if dc, _ := de.Details["code"].(string); dc == "invalid_role_level" {
-			code = strings.ToUpper(dc)
+			code = apierrors.CodeInvalidRoleLevel
 		}
 		return problem.NewBadRequestError(msg).WithCode(code)
 	case errors.Is(de.Cause, domain.ErrValidation),

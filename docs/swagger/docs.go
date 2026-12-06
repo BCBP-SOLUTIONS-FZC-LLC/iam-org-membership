@@ -62,6 +62,13 @@ const docTemplate = `{
     },
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
+    "produces": [
+        "application/json",
+        "application/problem+json"
+    ],
+    "consumes": [
+        "application/json"
+    ],
     "paths": {
         "/healthz": {
             "get": {
@@ -1312,7 +1319,153 @@ const docTemplate = `{
                 ]
             }
         },
+        "/operator/tenants": {
+            "get": {
+                "description": "Live tenants only (offboarded tenants are soft-deleted and not listed), ordered by creation time. Filters: ` + "`" + `status` + "`" + `, ` + "`" + `plan` + "`" + `, ` + "`" + `ownerless=true` + "`" + ` (O4: tenants with ` + "`" + `ownerless_since` + "`" + `), ` + "`" + `q` + "`" + ` (case-insensitive substring of slug or name). Reads through the BYPASSRLS pool, so it is cross-tenant by design and has no tenant in its path: the gateway must still send a syntactically valid ` + "`" + `x-tenant-id` + "`" + ` (use the nil UUID). 400 invalid_status_filter | invalid_plan_filter | invalid_ownerless_filter | invalid_query | invalid_limit | invalid_cursor.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "O-8 — List and search tenants (operator, cross-tenant, cursor-paginated)",
+                "parameters": [
+                    {
+                        "enum": [
+                            "trial",
+                            "active",
+                            "past_due",
+                            "cancelled",
+                            "suspended",
+                            "trial_expired"
+                        ],
+                        "type": "string",
+                        "description": "Subscription status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan tier, e.g. starter | pro | enterprise",
+                        "name": "plan",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "true = only tenants with ownerless_since set",
+                        "name": "ownerless",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Case-insensitive substring of slug or name (max 100)",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (1..100, default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque cursor from the previous response",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.OperatorTenantListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            }
+        },
         "/operator/tenants/{id}/feature-flags": {
+            "get": {
+                "description": "Returns the override delta O-4 replaces, with the ` + "`" + `record_version` + "`" + ` O-4 requires. Operators have no tenant token, so P-1 is not available to them. 404 tenant_not_found for an unknown or offboarded tenant.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "O-9 — Read a tenant's current feature-flag overrides (operator)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.OperatorFeatureFlagsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            },
             "patch": {
                 "description": "PLAN-6(d): non-scalar values → 400 invalid_feature_value. Unknown keys → 400 unknown_feature_flag.",
                 "consumes": [
@@ -1353,6 +1506,77 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "unknown_feature_flag | invalid_feature_value",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            }
+        },
+        "/operator/tenants/{id}/members": {
+            "get": {
+                "description": "Active members with their tenant roles (the derived ` + "`" + `member` + "`" + ` is always present). No display names or emails: those live in User Profile, whose batch lookup is tenant-scoped, so the console must resolve names itself or show ids. Suspended members are not listed. 404 tenant_not_found for an unknown or offboarded tenant.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "O-10 — List a tenant's active members (operator, ids and roles only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (1..100, default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque cursor from the previous response",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.OperatorMemberListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/http.ProblemResponse"
                         }
@@ -3705,6 +3929,60 @@ const docTemplate = `{
                 }
             }
         },
+        "http.OperatorFeatureFlagsResponse": {
+            "type": "object",
+            "properties": {
+                "feature_flags": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "record_version": {
+                    "type": "integer",
+                    "example": 4
+                },
+                "tenant_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "http.OperatorMemberItem": {
+            "type": "object",
+            "properties": {
+                "roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "member",
+                        "tenant_admin"
+                    ]
+                },
+                "user_id": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "http.OperatorMemberListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.OperatorMemberItem"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string"
+                }
+            }
+        },
         "http.OperatorReassignOwnerRequest": {
             "type": "object",
             "properties": {
@@ -3739,6 +4017,47 @@ const docTemplate = `{
                 "user_id": {
                     "type": "string",
                     "format": "uuid"
+                }
+            }
+        },
+        "http.OperatorTenantListItem": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ownerless_since": {
+                    "type": "string"
+                },
+                "plan": {
+                    "$ref": "#/definitions/domain.TenantPlan"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/domain.SubscriptionStatus"
+                }
+            }
+        },
+        "http.OperatorTenantListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.OperatorTenantListItem"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string"
                 }
             }
         },

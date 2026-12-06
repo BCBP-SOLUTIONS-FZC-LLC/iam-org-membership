@@ -145,6 +145,8 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	// to iam-tender-acl's TAC-1/2/3/4; IDs never reused).
 	invitationH := httpadapter.NewInvitationHandler(invitationSvc)
 	operatorH := httpadapter.NewOperatorHandler(operatorSvc)
+	// O-8 is cross-tenant: bound to sysPool, exactly as cmd/server/main.go does.
+	operatorQueryH := httpadapter.NewOperatorQueryHandler(service.NewOperatorQueryService(pgadapter.NewTenantRepository(sysPool), tenantRepo, membershipRepo, tenantRoleRepo))
 	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, nil, deptMemSvc, deptSvc)
 	// PUB-1: bound to sysPool, exactly as cmd/server/main.go does.
 	publicH := httpadapter.NewPublicHandler(service.NewTenantResolutionService(pgadapter.NewTenantRepository(sysPool)))
@@ -169,6 +171,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 		RoleLabelHandler:      roleLabelH,
 		InvitationHandler:     invitationH,
 		OperatorHandler:       operatorH,
+		OperatorQueryHandler:  operatorQueryH,
 		InternalHandler:       internalH,
 		MeHandler:             meH,
 		PublicHandler:         publicH,
@@ -193,7 +196,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 func setupE2EDB(t *testing.T, ctx context.Context) (*pgcommon.Pool, *dbseed.Pool, *pgcommon.Pool) {
 	t.Helper()
 	pgContainer, err := tcpostgres.Run(ctx,
-		"postgres:17-alpine",
+		"postgres:19-alpine",
 		tcpostgres.WithDatabase("org_membership"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("testpassword"),

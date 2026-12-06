@@ -544,6 +544,43 @@ definitions:
           O-4 (§4.5, CONC-1). WHERE record_version = $N mismatch → 409.
         type: integer
     type: object
+  http.OperatorFeatureFlagsResponse:
+    properties:
+      feature_flags:
+        additionalProperties: {}
+        type: object
+      record_version:
+        example: 4
+        type: integer
+      tenant_id:
+        format: uuid
+        type: string
+      updated_at:
+        format: date-time
+        type: string
+    type: object
+  http.OperatorMemberItem:
+    properties:
+      roles:
+        example:
+        - member
+        - tenant_admin
+        items:
+          type: string
+        type: array
+      user_id:
+        format: uuid
+        type: string
+    type: object
+  http.OperatorMemberListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/http.OperatorMemberItem'
+        type: array
+      next_cursor:
+        type: string
+    type: object
   http.OperatorReassignOwnerRequest:
     properties:
       new_owner_user_id:
@@ -567,6 +604,33 @@ definitions:
         type: string
       user_id:
         format: uuid
+        type: string
+    type: object
+  http.OperatorTenantListItem:
+    properties:
+      created_at:
+        type: string
+      id:
+        format: uuid
+        type: string
+      name:
+        type: string
+      ownerless_since:
+        type: string
+      plan:
+        $ref: '#/definitions/domain.TenantPlan'
+      slug:
+        type: string
+      status:
+        $ref: '#/definitions/domain.SubscriptionStatus'
+    type: object
+  http.OperatorTenantListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/http.OperatorTenantListItem'
+        type: array
+      next_cursor:
         type: string
     type: object
   http.ProblemResponse:
@@ -911,6 +975,11 @@ info:
     name: Proprietary
   title: IAM Org & Membership API
   version: "1.0"
+produces:
+- application/json
+- application/problem+json
+consumes:
+- application/json
 paths:
   /healthz:
     get:
@@ -1749,7 +1818,107 @@ paths:
       summary: P-35 — Read my session context
       tags:
       - me
+  /operator/tenants:
+    get:
+      description: 'Live tenants only (offboarded tenants are soft-deleted and not
+        listed), ordered by creation time. Filters: `status`, `plan`, `ownerless=true`
+        (O4: tenants with `ownerless_since`), `q` (case-insensitive substring of slug
+        or name). Reads through the BYPASSRLS pool, so it is cross-tenant by design
+        and has no tenant in its path: the gateway must still send a syntactically
+        valid `x-tenant-id` (use the nil UUID). 400 invalid_status_filter | invalid_plan_filter
+        | invalid_ownerless_filter | invalid_query | invalid_limit | invalid_cursor.'
+      parameters:
+      - description: Subscription status
+        enum:
+        - trial
+        - active
+        - past_due
+        - cancelled
+        - suspended
+        - trial_expired
+        in: query
+        name: status
+        type: string
+      - description: Plan tier, e.g. starter | pro | enterprise
+        in: query
+        name: plan
+        type: string
+      - description: true = only tenants with ownerless_since set
+        in: query
+        name: ownerless
+        type: boolean
+      - description: Case-insensitive substring of slug or name (max 100)
+        in: query
+        name: q
+        type: string
+      - description: Page size (1..100, default 50)
+        in: query
+        name: limit
+        type: integer
+      - description: Opaque cursor from the previous response
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.OperatorTenantListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+      security:
+      - UserID: []
+      - TenantID: []
+      - TenantRoles: []
+      summary: O-8 — List and search tenants (operator, cross-tenant, cursor-paginated)
+      tags:
+      - operator
   /operator/tenants/{id}/feature-flags:
+    get:
+      description: Returns the override delta O-4 replaces, with the `record_version`
+        O-4 requires. Operators have no tenant token, so P-1 is not available to them.
+        404 tenant_not_found for an unknown or offboarded tenant.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.OperatorFeatureFlagsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+      security:
+      - UserID: []
+      - TenantID: []
+      - TenantRoles: []
+      summary: O-9 — Read a tenant's current feature-flag overrides (operator)
+      tags:
+      - operator
     patch:
       consumes:
       - application/json
@@ -1792,6 +1961,54 @@ paths:
       - TenantID: []
       - TenantRoles: []
       summary: O-4 — Full-replacement feature-flag override (allow-list, scalars only)
+      tags:
+      - operator
+  /operator/tenants/{id}/members:
+    get:
+      description: 'Active members with their tenant roles (the derived `member` is
+        always present). No display names or emails: those live in User Profile, whose
+        batch lookup is tenant-scoped, so the console must resolve names itself or
+        show ids. Suspended members are not listed. 404 tenant_not_found for an unknown
+        or offboarded tenant.'
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (1..100, default 50)
+        in: query
+        name: limit
+        type: integer
+      - description: Opaque cursor from the previous response
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.OperatorMemberListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+      security:
+      - UserID: []
+      - TenantID: []
+      - TenantRoles: []
+      summary: O-10 — List a tenant's active members (operator, ids and roles only)
       tags:
       - operator
   /operator/tenants/{id}/reassign-owner:

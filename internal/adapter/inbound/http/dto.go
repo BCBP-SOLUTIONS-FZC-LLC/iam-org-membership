@@ -219,6 +219,44 @@ type OperatorFeatureFlagsRequest struct {
 	FeatureFlags  map[string]any `json:"feature_flags"`
 }
 
+// OperatorTenantListItem is one O-8 row.
+type OperatorTenantListItem struct {
+	ID             uuid.UUID                 `json:"id" format:"uuid"`
+	Slug           string                    `json:"slug"`
+	Name           string                    `json:"name"`
+	Plan           domain.TenantPlan         `json:"plan"`
+	Status         domain.SubscriptionStatus `json:"status"`
+	OwnerlessSince *time.Time                `json:"ownerless_since"`
+	CreatedAt      time.Time                 `json:"created_at"`
+}
+
+// OperatorTenantListResponse is the O-8 page.
+type OperatorTenantListResponse struct {
+	Items      []OperatorTenantListItem `json:"items"`
+	NextCursor string                   `json:"next_cursor,omitempty"`
+}
+
+// OperatorFeatureFlagsResponse is the O-9 body: the override delta and the
+// record_version O-4 must echo.
+type OperatorFeatureFlagsResponse struct {
+	TenantID      uuid.UUID      `json:"tenant_id" format:"uuid"`
+	FeatureFlags  map[string]any `json:"feature_flags"`
+	RecordVersion int64          `json:"record_version" example:"4"`
+	UpdatedAt     time.Time      `json:"updated_at" format:"date-time"`
+}
+
+// OperatorMemberItem is one O-10 row: id and tenant roles only.
+type OperatorMemberItem struct {
+	UserID uuid.UUID `json:"user_id" format:"uuid"`
+	Roles  []string  `json:"roles" example:"member,tenant_admin"`
+}
+
+// OperatorMemberListResponse is the O-10 page.
+type OperatorMemberListResponse struct {
+	Items      []OperatorMemberItem `json:"items"`
+	NextCursor string               `json:"next_cursor,omitempty"`
+}
+
 // OperatorReassignOwnerRequest is the O-7 body. LLD §5.4 O-7 spec key is
 // `user_id`; `new_owner_user_id` is kept as a fallback alias for callers
 // built against the pre-rev-1.51 shape. `user_id` wins if both are set.

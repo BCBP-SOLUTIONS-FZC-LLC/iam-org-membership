@@ -29,6 +29,7 @@ graph LR
     invitation_svc(["core/service — InvitationService\n(§8.10 Invite/Accept)"])
     provisioning_svc(["core/service — ProvisioningService\n(§8.1 trial signup, I-1)"])
     operator_svc(["core/service — OperatorService (O-4/O-7)"])
+    operator_query_svc(["core/service — OperatorQueryService (O-8/O-9/O-10)"])
     authz_svc(["core/service — AuthZService (I-8)"])
     catalog_svc(["core/service — CatalogService\n(client-side read-through, not table owner)"])
     gm_svc(["core/service — GroupMappingService\n(client-side resolve, not table owner)"])
@@ -67,6 +68,7 @@ graph LR
     main        --> invitation_svc
     main        --> provisioning_svc
     main        --> operator_svc
+    main        --> operator_query_svc
     main        --> authz_svc
     main        --> catalog_svc
     main        --> gm_svc
@@ -94,6 +96,7 @@ graph LR
     http_h      --> invitation_svc
     http_h      --> provisioning_svc
     http_h      --> operator_svc
+    http_h      --> operator_query_svc
     http_h      --> authz_svc
     http_h      --> gm_svc
     http_h      --> lapse_svc
@@ -135,6 +138,8 @@ graph LR
     provisioning_svc --> metrics
     operator_svc --> port
     operator_svc --> domain
+    operator_query_svc --> port
+    operator_query_svc --> domain
     authz_svc   --> port
     authz_svc   --> domain
     catalog_svc --> port
