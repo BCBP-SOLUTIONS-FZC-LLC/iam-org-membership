@@ -21,7 +21,8 @@ import (
 // I-8 (GET /users/:id/memberships — hot path), I-9 (locale),
 // I-11 (seat-usage service-to-service, same handler as P-27), I-13
 // (assignee-override validate-and-emit), I-14 (GET
-// /tenants/:id/mfa-freshness — §16 A72, AuthZ Enrichment step-up gate).
+// /tenants/:id/mfa-freshness — §16 A72, AuthZ Enrichment step-up gate),
+// I-22 (GET /tenants/:id/owner-contact — Tender Service export notify).
 // I-12 (tender ACL check) retired ADR-0007 Wave 3 Phase 6 — moved to
 // iam-tender-acl's TAC-4; ID never reused.
 //
@@ -38,6 +39,7 @@ type InternalHandler struct {
 	subscriptionLapse *service.SubscriptionLapseService
 	deptMemberships   *service.DeptMembershipService
 	departments       *service.DepartmentService
+	ownerContact      *service.TenantOwnerContactService
 }
 
 func NewInternalHandler(
@@ -50,11 +52,12 @@ func NewInternalHandler(
 	subscriptionLapse *service.SubscriptionLapseService,
 	deptMemberships *service.DeptMembershipService,
 	depts *service.DepartmentService,
+	ownerContact *service.TenantOwnerContactService,
 ) *InternalHandler {
 	return &InternalHandler{
 		provisioning: prov, authz: authz, membership: mem, invitation: inv,
 		groupMappings: gm, tenants: tenants, subscriptionLapse: subscriptionLapse,
-		deptMemberships: deptMemberships, departments: depts,
+		deptMemberships: deptMemberships, departments: depts, ownerContact: ownerContact,
 	}
 }
 
@@ -1030,4 +1033,36 @@ func (h *InternalHandler) ListDepartments(c *gin.Context) {
 	}
 	metrics.IncDepartmentList("success")
 	c.JSON(http.StatusOK, DepartmentListResponse{Items: out})
+}
+
+// GetOwnerContact is I-22 — tenant owner user IDs for export notification.
+//
+// @Summary      I-22 — Tenant owner user IDs (Tender Service export notify)
+// @Description  Returns the user_ids of all active tenant_owner role holders. Tender calls User Profile to resolve the email separately — O&M stores no email for active members (§16 OQ-5). 404 tenant_not_found when the tenant does not exist. Caller: Tender Service (iam-system principal).
+// @Tags         internal
+// @Produce      json
+// @Param        id  path      string  true  "Tenant UUID"  format(uuid)
+// @Success      200 {object}  TenantOwnerContactResponse
+// @Failure      403 {object}  ProblemResponse
+// @Failure      404 {object}  ProblemResponse
+// @Security     UserID
+// @Security     TenantID
+// @Security     TenantRoles
+// @Router       /internal/tenants/{id}/owner-contact [get]
+func (h *InternalHandler) GetOwnerContact(c *gin.Context) {
+	if h.ownerContact == nil {
+		gincommon.AbortWithProblem(c, problem.NewNotImplementedError("owner contact service not configured"))
+		return
+	}
+	tenantID, err := parseTenantIDParam(c)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	ids, err := h.ownerContact.OwnerUserIDs(c.Request.Context(), tenantID)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, TenantOwnerContactResponse{OwnerUserIDs: ids})
 }

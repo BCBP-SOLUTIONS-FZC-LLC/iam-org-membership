@@ -715,7 +715,8 @@ func main() {
 	tenantRosterH := httpadapter.NewTenantRosterHandler(service.NewTenantRosterService(membershipRepo, tenantRepo, cache))
 	publicH := httpadapter.NewPublicHandler(tenantResolutionSvc)
 	meH := httpadapter.NewMeHandler(service.NewSessionContextService(authzSvc, tenantSvc).WithSubscriptionGraceDays(subscriptionGraceDays))
-	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, subscriptionLapseSvc, deptMemSvc, deptSvc)
+	ownerContactSvc := service.NewTenantOwnerContactService(tenantRoleRepo, tenantRepo)
+	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, subscriptionLapseSvc, deptMemSvc, deptSvc, ownerContactSvc)
 
 	// ── Router — all routing/middleware wiring lives in the inbound HTTP
 	// adapter (internal/adapter/inbound/http/router.go), not here. main.go's

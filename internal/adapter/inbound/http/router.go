@@ -555,7 +555,8 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	tenantScoped.GET("/members/:user_id/eligibility", internalH.CheckAssigneeEligibility) // I-19
 	// I-20 — Tender Service department-name lookup (TND-OM-P3). Mirrors P-3
 	// but accepts iam-system so no forwarded user session is required.
-	tenantScoped.GET("/departments", internalH.ListDepartments) // I-20
+	tenantScoped.GET("/departments", internalH.ListDepartments)   // I-20
+	tenantScoped.GET("/owner-contact", internalH.GetOwnerContact) // I-22 (Gap 2 — Tender export notify)
 	// C-IAM-5 — active member ids by tenant role or department, for the
 	// Notification router (Notification hand-off §3). Optional so a router
 	// built without the roster service simply omits the route.

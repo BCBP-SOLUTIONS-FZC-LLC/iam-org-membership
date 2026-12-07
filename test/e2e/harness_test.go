@@ -147,7 +147,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	operatorH := httpadapter.NewOperatorHandler(operatorSvc)
 	// O-8 is cross-tenant: bound to sysPool, exactly as cmd/server/main.go does.
 	operatorQueryH := httpadapter.NewOperatorQueryHandler(service.NewOperatorQueryService(pgadapter.NewTenantRepository(sysPool), tenantRepo, membershipRepo, tenantRoleRepo))
-	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, nil, deptMemSvc, deptSvc)
+	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, nil, deptMemSvc, deptSvc, nil)
 	// PUB-1: bound to sysPool, exactly as cmd/server/main.go does.
 	publicH := httpadapter.NewPublicHandler(service.NewTenantResolutionService(pgadapter.NewTenantRepository(sysPool)))
 	meH := httpadapter.NewMeHandler(service.NewSessionContextService(authzSvc, tenantSvc))

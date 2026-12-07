@@ -453,6 +453,23 @@ servers:
     security:
       - $ref: '#/components/securitySchemes/iamRole'
 
+  sqsMembershipTender:
+    host: "sqs.ap-south-1.amazonaws.com"
+    protocol: sqs
+    description: |
+      SQS queue for the Tender Service consumer (Gap 6 — membership-tender-q).
+      Queue: membership-tender-q  |  DLQ: membership-tender-q-dlq  (maxReceiveCount=5)
+      Owned and managed by: Tender Service (tender-app namespace)
+      SNS subscription filter: EventType IN [MembershipRevoked,
+        DepartmentMembershipGranted, DepartmentMembershipRevoked,
+        TenantMembershipsPurged]
+        (Tender revokes ACL entries when a user loses membership or department
+         access; purges all tender ACL state on full tenant offboarding.
+         DepartmentMembership{Granted,Revoked} drive role changes inside tender
+         workflows so assignees remain valid after re-org.)
+    security:
+      - $ref: '#/components/securitySchemes/iamRole'
+
   # ── Consumers of iam-tenant-events ─────────────────────────────────────────
   sqsTenantAudit:
     host: "sqs.ap-south-1.amazonaws.com"
@@ -680,6 +697,7 @@ channels:
       Workflow          membership-workflow-q         membership-workflow-q-dlq         TenderAssigneeOverridden, DepartmentMembership*, TenantStateChanged, MembershipRevoked, TenantMembershipsPurged
       Entitlements      membership-entitlements-q     membership-entitlements-q-dlq     TenantMembershipsPurged  (CD-25)
       Usage & Metering  membership-usage-q            membership-usage-q-dlq            TenantMembershipsPurged  (CD-25)
+      Tender Service    membership-tender-q           membership-tender-q-dlq           MembershipRevoked, DepartmentMembership{Granted,Revoked}, TenantMembershipsPurged  (Gap 6)
 
       All queues: maxReceiveCount=5, standard (non-FIFO).
 
@@ -1064,6 +1082,41 @@ channels:
           redrivePolicy:
             deadLetterQueue:
               name: membership-usage-q-dlq
+            maxReceiveCount: 5
+
+  membershipTenderQueue:
+    address: "membership-tender-q"
+    servers:
+      - $ref: '#/servers/sqsMembershipTender'
+    description: |
+      SQS queue subscribed to membership events that the Tender Service needs
+      to revoke access when a user loses org or department membership, and to
+      purge all tender state on full tenant offboarding (Gap 6).
+      SNS subscription filter policy:
+        { "EventType": ["MembershipRevoked",
+                        "DepartmentMembershipGranted",
+                        "DepartmentMembershipRevoked",
+                        "TenantMembershipsPurged"] }
+    messages:
+      MembershipRevoked:
+        $ref: '#/components/messages/MembershipRevoked'
+      DepartmentMembershipGranted:
+        $ref: '#/components/messages/DepartmentMembershipGranted'
+      DepartmentMembershipRevoked:
+        $ref: '#/components/messages/DepartmentMembershipRevoked'
+      TenantMembershipsPurged:
+        $ref: '#/components/messages/TenantMembershipsPurged'
+    bindings:
+      sqs:
+        queue:
+          name: membership-tender-q
+          fifoQueue: false
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          visibilityTimeout: 30
+          redrivePolicy:
+            deadLetterQueue:
+              name: membership-tender-q-dlq
             maxReceiveCount: 5
 
   tenantAuditQueue:
