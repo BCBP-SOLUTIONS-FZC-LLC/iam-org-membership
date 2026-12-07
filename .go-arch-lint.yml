@@ -64,6 +64,7 @@ components:
   adapters_inbound:
     in:
       - internal/adapter/inbound/http
+      - internal/adapter/inbound/http/apierrors
       - internal/adapter/inbound/consumer
 
   # The inbound SQS pipeline wrapped around every consumer's Handle (DLQ
