@@ -927,6 +927,13 @@ definitions:
       next_cursor:
         type: string
     type: object
+  http.TenantOwnerContactResponse:
+    properties:
+      owner_user_ids:
+        items:
+          type: string
+        type: array
+    type: object
   http.TenantPatchRequest:
     properties:
       default_locale:
@@ -1045,11 +1052,6 @@ info:
     name: Proprietary
   title: IAM Org & Membership API
   version: "1.0"
-produces:
-- application/json
-- application/problem+json
-consumes:
-- application/json
 paths:
   /healthz:
     get:
@@ -1655,6 +1657,41 @@ paths:
       - TenantID: []
       - TenantRoles: []
       summary: I-14 — Tenant mfa_freshness_seconds (AuthZ Enrichment)
+      tags:
+      - internal
+  /internal/tenants/{id}/owner-contact:
+    get:
+      description: 'Returns the user_ids of all active tenant_owner role holders.
+        Tender calls User Profile to resolve the email separately — O&M stores no
+        email for active members (§16 OQ-5). 404 tenant_not_found when the tenant
+        does not exist. Caller: Tender Service (iam-system principal).'
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.TenantOwnerContactResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+      security:
+      - UserID: []
+      - TenantID: []
+      - TenantRoles: []
+      summary: I-22 — Tenant owner user IDs (Tender Service export notify)
       tags:
       - internal
   /internal/tenants/{id}/plan-change-check:
