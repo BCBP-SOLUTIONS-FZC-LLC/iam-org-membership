@@ -961,6 +961,59 @@ const docTemplate = `{
                 ]
             }
         },
+        "/internal/tenants/{id}/owner-contact": {
+            "get": {
+                "description": "Returns the user_ids of all active tenant_owner role holders. Tender calls User Profile to resolve the email separately — O\u0026M stores no email for active members (§16 OQ-5). 404 tenant_not_found when the tenant does not exist. Caller: Tender Service (iam-system principal).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "I-22 — Tenant owner user IDs (Tender Service export notify)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.TenantOwnerContactResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            }
+        },
         "/internal/tenants/{id}/plan-change-check": {
             "get": {
                 "description": "Validates whether the proposed target_plan is safe. Returns {allowed, blockers[]}. Fail-closed: RP unavailability → 503, not a silent allow. Billing must call this before committing downgrades and re-run it when a scheduled period-end downgrade takes effect.",
@@ -4686,6 +4739,17 @@ const docTemplate = `{
                 },
                 "next_cursor": {
                     "type": "string"
+                }
+            }
+        },
+        "http.TenantOwnerContactResponse": {
+            "type": "object",
+            "properties": {
+                "owner_user_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

@@ -81,6 +81,39 @@ func (s *ReconcilerStore) ListExpiredTrialTenants(ctx context.Context, graceDays
 	return ids, err
 }
 
+// BackfillActivateDept bulk-inserts a tenant_departments row for every live
+// tenant that does not already have one for departmentID. Uses the sysPool
+// (BYPASSRLS) so it operates cross-tenant without per-row GUC switching.
+// Returns the count of newly activated rows. Idempotent via the composite
+// PRIMARY KEY (tenant_id, department_id) and ON CONFLICT DO NOTHING (Gap 10).
+func (s *ReconcilerStore) BackfillActivateDept(ctx context.Context, departmentID uuid.UUID, limit int) (int64, error) {
+	var n int64
+	err := withPool(ctx, s.pool, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			WITH targets AS (
+				SELECT t.id AS tenant_id
+				FROM   tenants t
+				WHERE  t.deleted_at IS NULL
+				  AND  NOT EXISTS (
+					SELECT 1
+					FROM   tenant_departments td
+					WHERE  td.tenant_id     = t.id
+					  AND  td.department_id = $1
+				  )
+				ORDER BY t.id
+				LIMIT $2
+			),
+			inserted AS (
+				INSERT INTO tenant_departments (tenant_id, department_id, is_active)
+				SELECT tenant_id, $1, true FROM targets
+				ON CONFLICT (tenant_id, department_id) DO NOTHING
+				RETURNING tenant_id
+			)
+			SELECT count(*) FROM inserted`, departmentID, limit).Scan(&n)
+	})
+	return n, err
+}
+
 // ListTenantsWithParkedEvents returns tenants whose parked events (CD-50,
 // EVT-18) can now be replayed: the tenant row exists, live or soft-deleted.
 // Parked events for a tenant that still has no row are left alone; the

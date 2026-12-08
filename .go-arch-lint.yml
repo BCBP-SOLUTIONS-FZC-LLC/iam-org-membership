@@ -61,6 +61,11 @@ components:
   reconciler_jobs:
     in: cmd/reconciler/jobs
 
+  # HTTP error code constants used by inbound handlers, middleware, and router.
+  # Declared as its own component so arch-lint can track its dependents explicitly.
+  apierrors:
+    in: internal/adapter/inbound/http/apierrors
+
   adapters_inbound:
     in:
       - internal/adapter/inbound/http
@@ -134,8 +139,13 @@ deps:
   observability:
     anyVendorDeps: true
 
+  # apierrors: pure string constants, no internal deps.
+  apierrors:
+    anyVendorDeps: true
+
   # inbound adapters: service + port + domain + requestctx + observability +
-  # apispec (docs.go/asyncapi.go embed and serve api/asyncapi.yaml directly).
+  # apispec (docs.go/asyncapi.go embed and serve api/asyncapi.yaml directly) +
+  # apierrors (error code constants shared across handlers, middleware, router).
   adapters_inbound:
     mayDependOn:
       - service
@@ -144,6 +154,7 @@ deps:
       - requestctx
       - observability
       - apispec
+      - apierrors
 
   inbound_pipeline:
     mayDependOn:

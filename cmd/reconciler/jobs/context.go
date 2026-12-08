@@ -74,6 +74,10 @@ type Context struct {
 	// invitation-expiry erases a revoked invitation's PII once it is older
 	// than this (SECURITY-8, deferred so PI-11 can still match the email).
 	ReinviteCooldown time.Duration
+	// BackfillDeptIDs is set for the dept-seed-backfill job: the catalog UUIDs
+	// of departments to activate on every existing tenant that lacks them
+	// (Gap 10 — TENDER_BD + CONTRACTS). Left nil, the job is a no-op.
+	BackfillDeptIDs []uuid.UUID
 }
 
 // Result summarises a reconciler run.

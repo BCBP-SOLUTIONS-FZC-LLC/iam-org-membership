@@ -109,10 +109,10 @@ var wantWorkflowOps = []op{
 	{Methods: []string{"POST"}, Paths: []string{"*/assignee-override"}},
 }
 
-// The tender-app namespace rule — I-20 GET */departments only, with
-// notPaths excluding the public P-3 route (/api/v1/tenants/*).
+// The tender-app namespace rule — I-20 GET */departments + I-22 GET */owner-contact,
+// notPaths excluding the public /api/v1/tenants/* surface.
 var wantTenderOps = []op{
-	{Methods: []string{"GET"}, Paths: []string{"*/departments"}, NotPaths: []string{"/api/v1/tenants/*"}},
+	{Methods: []string{"GET"}, Paths: []string{"*/departments", "*/owner-contact"}, NotPaths: []string{"/api/v1/tenants/*"}},
 }
 
 // The existing-callers namespace rule — the only rule with no path limit.

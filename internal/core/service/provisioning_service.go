@@ -195,16 +195,20 @@ func (s *ProvisioningService) TrialSignup(ctx context.Context, req TrialSignupIn
 	// no business running while a Postgres tx is open (LLD §7: CAT-I1 is a
 	// mesh HTTP call, ≤30ms p99 but still a new failure mode inside a tx
 	// boundary that didn't exist when this was a local repo.List call).
-	// §8.1 fixes the trial-activation set to exactly these 5 system-dept
+	// §8.1 fixes the trial-activation set to exactly these 7 system-dept
 	// codes; activeOnly=true's old semantic (only activate depts that are
 	// still globally active) is preserved here via the explicit IsActive
 	// filter below.
+	// TENDER_BD and CONTRACTS added (Gap 10): Tender Service requires both
+	// departments active on every new tenant.
 	trialCodes := map[string]struct{}{
 		"ENGINEERING": {},
 		"DESIGN":      {},
 		"PROCUREMENT": {},
 		"FINANCE":     {},
 		"LEGAL":       {},
+		"TENDER_BD":   {},
+		"CONTRACTS":   {},
 	}
 	allDepts, err := s.depts.Departments(ctx)
 	if err != nil {

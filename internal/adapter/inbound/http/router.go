@@ -21,6 +21,7 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/inbound/http/apierrors"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
@@ -136,6 +137,17 @@ func NewRouter(cfg RouterConfig) *Router {
 	// Return 405 Method Not Allowed (with Allow header) when a path exists
 	// but the HTTP method is not registered, instead of the default 404.
 	r.HandleMethodNotAllowed = true
+
+	// RFC 9457 §4.2: unregistered routes and disallowed methods must return
+	// application/problem+json, not Gin's default plain-text bodies.
+	r.NoRoute(func(c *gin.Context) {
+		gincommon.AbortWithProblem(c, problem.NewNotFoundError("the requested route does not exist").
+			WithCode(apierrors.CodeRouteNotFound))
+	})
+	r.NoMethod(func(c *gin.Context) {
+		gincommon.AbortWithProblem(c, problem.NewError(problem.TypeMethodNotAllowed,
+			"HTTP method not allowed for this route"))
+	})
 
 	// 1 MB body cap to prevent memory exhaustion via oversized JSON payloads.
 	r.Use(func(c *gin.Context) {
@@ -543,7 +555,8 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	tenantScoped.GET("/members/:user_id/eligibility", internalH.CheckAssigneeEligibility) // I-19
 	// I-20 — Tender Service department-name lookup (TND-OM-P3). Mirrors P-3
 	// but accepts iam-system so no forwarded user session is required.
-	tenantScoped.GET("/departments", internalH.ListDepartments) // I-20
+	tenantScoped.GET("/departments", internalH.ListDepartments)   // I-20
+	tenantScoped.GET("/owner-contact", internalH.GetOwnerContact) // I-22 (Gap 2 — Tender export notify)
 	// C-IAM-5 — active member ids by tenant role or department, for the
 	// Notification router (Notification hand-off §3). Optional so a router
 	// built without the roster service simply omits the route.

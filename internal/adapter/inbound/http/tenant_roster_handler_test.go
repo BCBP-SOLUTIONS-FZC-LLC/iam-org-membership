@@ -69,7 +69,7 @@ func rosterRouter(r *rosterFake, tn *rosterTenants, cache port.Cache) http.Handl
 	svc := service.NewTenantRosterService(r, tn, cache)
 	return NewRouter(RouterConfig{
 		GinConfig:           gincommon.Config{Domain: "iam", Environment: "test", ServiceName: "iam-org-membership"},
-		InternalHandler:     NewInternalHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil),
+		InternalHandler:     NewInternalHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
 		TenantRosterHandler: NewTenantRosterHandler(svc),
 	}).Handler()
 }
@@ -241,7 +241,7 @@ func TestTenantRoster_RouteBindsPathTenant(t *testing.T) {
 	fk, _ := rosterFixture()
 	r := NewRouter(RouterConfig{
 		GinConfig:                  gincommon.Config{Domain: "iam", Environment: "test", ServiceName: "iam-org-membership"},
-		InternalHandler:            NewInternalHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil),
+		InternalHandler:            NewInternalHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
 		TenantRosterHandler:        NewTenantRosterHandler(service.NewTenantRosterService(fk, &rosterTenants{}, nil)),
 		StrictTenantPathValidation: true,
 	})

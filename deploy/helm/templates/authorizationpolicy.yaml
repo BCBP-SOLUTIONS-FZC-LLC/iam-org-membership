@@ -108,10 +108,9 @@ spec:
               - "*/plan-context"
     {{- end }}
     {{- if .Values.tenderCaller.enabled }}
-    # Tender Service (tender-management) — I-20 GET */departments only (CD-19).
-    # notPaths excludes the public P-3 route (/api/v1/tenants/:id/departments)
-    # whose suffix also matches */departments — only the internal I-20 path
-    # (/api/v1/internal/tenants/:id/departments) is intended.
+    # Tender Service — I-20 GET */departments, I-22 GET */owner-contact (CD-19).
+    # notPaths excludes the public /api/v1/tenants/* surface so suffix matches
+    # only the internal /api/v1/internal/tenants/:id/* routes.
     - from:
         - source:
             namespaces:
@@ -121,6 +120,7 @@ spec:
             methods: ["GET"]
             paths:
               - "*/departments"
+              - "*/owner-contact"
             notPaths:
               - "/api/v1/tenants/*"
     {{- end }}

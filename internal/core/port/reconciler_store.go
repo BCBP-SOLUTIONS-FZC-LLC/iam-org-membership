@@ -29,6 +29,11 @@ type ReconcilerStore interface {
 	// parked events (CD-50, EVT-18) and a tenants row (live or soft-deleted),
 	// i.e. parked events a replay can now resolve.
 	ListTenantsWithParkedEvents(ctx context.Context, limit int) ([]uuid.UUID, error)
+	// BackfillActivateDept inserts a tenant_departments row (is_active=true) for
+	// every live tenant that does not already have one for departmentID.
+	// Runs on the sysPool (BYPASSRLS) to operate cross-tenant. Returns the count
+	// of newly inserted rows. Idempotent via ON CONFLICT DO NOTHING (Gap 10).
+	BackfillActivateDept(ctx context.Context, departmentID uuid.UUID, limit int) (int64, error)
 }
 
 // RealmSyncCandidate is one tenants row waiting for T-15 realm-config push.

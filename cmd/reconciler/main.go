@@ -11,8 +11,11 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/cmd/reconciler/jobs"
 	consumeradapter "github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/inbound/consumer"
@@ -51,6 +54,9 @@ var registry = map[string]jobs.Func{
 	"processed-events-prune": jobs.ProcessedEventsPrune,
 	"parked-events-replay":   jobs.ParkedEventsReplay,
 	"trial-ledger-prune":     jobs.TrialLedgerPrune,
+	// Gap 10: one-time backfill — activate TENDER_BD + CONTRACTS on existing
+	// tenants. Run with BACKFILL_DEPT_IDS=<uuid1>,<uuid2> from catalog.
+	"dept-seed-backfill": jobs.DeptSeedBackfill,
 }
 
 func main() {
@@ -364,6 +370,9 @@ func run() int {
 		// Same variable and default as cmd/server (PI-11) so revoked-invite
 		// PII is held exactly as long as the cooldown can still use it.
 		ReinviteCooldown: time.Duration(envInt("INVITE_REINVITE_COOLDOWN_MINUTES", 60)) * time.Minute,
+		// Gap 10: comma-separated catalog UUIDs for TENDER_BD + CONTRACTS.
+		// Unset = no-op (safe on all existing jobs).
+		BackfillDeptIDs: parseUUIDs(os.Getenv("BACKFILL_DEPT_IDS")),
 	}
 
 	res, err := fn(ctx, jctx)
@@ -436,6 +445,23 @@ func envInt(key string, def int) int {
 		}
 	}
 	return def
+}
+
+// parseUUIDs splits a comma-separated string of UUID values and returns the
+// parsed slice. Blank input or entries that fail uuid.Parse are silently
+// skipped so an unset BACKFILL_DEPT_IDS is a safe no-op.
+func parseUUIDs(s string) []uuid.UUID {
+	if s == "" {
+		return nil
+	}
+	var out []uuid.UUID
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if id, err := uuid.Parse(part); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // isDevLikeEnv reports whether appEnv is one of this service's recognized

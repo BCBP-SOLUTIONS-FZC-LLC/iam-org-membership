@@ -268,6 +268,13 @@ type TenantMemberIDListResponse struct {
 	NextCursor string               `json:"next_cursor,omitempty"`
 }
 
+// TenantOwnerContactResponse is the I-22 response body.
+// Email is not included: User Profile owns it. Callers must resolve email
+// from user_ids via the User Profile internal API.
+type TenantOwnerContactResponse struct {
+	OwnerUserIDs []uuid.UUID `json:"owner_user_ids"`
+}
+
 // OperatorMemberItem is one O-10 row: id and tenant roles only.
 type OperatorMemberItem struct {
 	UserID uuid.UUID `json:"user_id" format:"uuid"`

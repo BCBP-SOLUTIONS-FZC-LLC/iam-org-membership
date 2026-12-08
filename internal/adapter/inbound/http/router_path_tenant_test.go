@@ -25,7 +25,7 @@ const internalTenantPrefix = internalTenantRoutePrefix
 func strictRouter(strict bool) *Router {
 	return NewRouter(RouterConfig{
 		GinConfig:                  gincommon.Config{Domain: "iam", Environment: "test", ServiceName: "iam-org-membership"},
-		InternalHandler:            NewInternalHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil),
+		InternalHandler:            NewInternalHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
 		StrictTenantPathValidation: strict,
 	})
 }
