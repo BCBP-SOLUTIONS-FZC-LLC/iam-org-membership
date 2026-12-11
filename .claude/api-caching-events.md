@@ -3,7 +3,7 @@
 ## 5.1 API Conventions
 
 - All routes under `/api/v1`. Breaking changes ship under `/api/v2`. Endpoint catalogue below writes paths **in full** (`/api/v1/...`).
-- Middleware (`router.go`): 1 MB body cap → `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s) → `NormalizeAuthErrors`; then on the `/api/v1` group `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → `GUCBridgeMiddleware` → `RequireJSONContentType`, plus `RequireActiveTenant`/`RequireActiveMembership` on `/tenants/*`, `RequireOperatorRole` on `/operator/*`, `RequireInternalCaller` on `/internal/*` (iam-system all; commercial-system I-11/I-17/I-18; llm-system I-8; notification-system I-21/I-17/I-9/I-8, rev 2.74). PUB-1 is registered on the engine, outside the protected group.
+- Middleware (`router.go`): 1 MB body cap → `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`, 30s) → `NormalizeAuthErrors`; then on the `/api/v1` group `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → `GUCBridgeMiddleware` → `RequireJSONContentType`, plus `RequireActiveTenant`/`RequireActiveMembership` on `/tenants/*`, `RequireOperatorRole` on `/operator/*`, `RequireInternalCaller` on `/internal/*` (iam-system all; commercial-system I-11/I-17/I-18; llm-system I-8; notification-system I-21/I-17/I-9/I-8, rev 2.74; ingestion-system I-17, rev 2.77). PUB-1 is registered on the engine, outside the protected group.
 - **Four route prefixes with distinct auth models:**
 
 | Prefix | Callers | Auth | Ingress |
