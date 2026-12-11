@@ -3,7 +3,7 @@
 # Current digests are tracked in .docker-digests; CI (validate-quality.yml,
 # "Dockerfile base image digest check") fails when the two disagree — a bump to
 # one (e.g. a Dependabot PR) must update the other.
-FROM golang:1.26.12-alpine@sha256:6f3104c06805102a9e72c07b6affcd427d085a059d4c5c6a68422aa181829697 AS builder
+FROM golang:1.26.12-alpine@sha256:a413fa9a8bae6e26af1a4dd481cb0bad8ed842fc9570aeaf0fc92db5b760b68d AS builder
 
 WORKDIR /build
 

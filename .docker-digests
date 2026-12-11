@@ -1,3 +1,3 @@
-golang:1.26.12-alpine sha256:6f3104c06805102a9e72c07b6affcd427d085a059d4c5c6a68422aa181829697
+golang:1.26.12-alpine sha256:a413fa9a8bae6e26af1a4dd481cb0bad8ed842fc9570aeaf0fc92db5b760b68d
 gcr.io/distroless/static-debian12:nonroot sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 debian:bookworm-slim sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
