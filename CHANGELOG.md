@@ -6,6 +6,14 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added (2026-12-11 — LLM Ingestion Service admitted on I-17 for pre-purge erasure check (I4), LLD rev 2.77)
+
+- **`ingestion-system` principal** — new reserved principal (`00000000-0000-0000-0000-0000000000f1`), `IsIngestionSystem()` method on `RequestContext`, `IngestionSystemPrincipal`/`IngestionSystemSentinelUUID`/`IngestionSystemUUID` constants in `pkg/requestctx/principals.go`.
+- **`ingestionSystemAllowedRoutes`** in `middleware.go` — admits `ingestion-system` on I-17 (`GET /api/v1/internal/tenants/:id/plan-context`) only. All other internal routes return `403 insufficient_role`. Ingestion uses option A: `404` (deleted/offboarded tenant) = "gone", with its own 3-day soak window before purging.
+- **Helm `ingestionCaller`** — new `values.yaml` stanza (`namespace: llm-ingestion`, `serviceAccountName: llm-ingestion`); enabled in `values-staging.yaml` and `values-prod.yaml`. NetworkPolicy rule gates on pod label `app.kubernetes.io/name: llm-ingestion`; Istio AuthorizationPolicy rule limits the SPIFFE principal to `GET */plan-context`.
+- **Access-matrix test** — `wantPrincipals` and `podScopedNamespaces` updated in `test/helm/access_matrix_test.go`; `ingestion-system` unit tests added to `middleware_cd19_test.go` (parse, I-17 allowed, other routes 403, stable-keys).
+- **LLD rev 2.77** — I-17 caller list updated (adds Ingestion alongside Entitlements and Notification); `RequireInternalCaller` admission comment updated.
+
 ### Added (2026-12-10 — Automation principal gap closed: I-23 + I-8 synthetic projection, LLD rev 2.76, migration 000014)
 
 - **New route I-23** `PUT /api/v1/internal/tenants/:id/automation-principal` body `{keycloak_sub: uuid}` — Realm Provisioner registers the Keycloak service-account user UUID (sub) of the tenant's `platform-automation` principal after every mint. Idempotent. `iam-system` only; admitted via same-namespace NetworkPolicy rule. `TenantService.SetAutomationPrincipalID` → `TenantRepository.SetAutomationPrincipalID` (single `UPDATE tenants SET automation_principal_id = $2`). Active endpoint total 49 → 50.

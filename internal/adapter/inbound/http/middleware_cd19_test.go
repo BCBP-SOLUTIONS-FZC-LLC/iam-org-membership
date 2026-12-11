@@ -339,3 +339,58 @@ func TestNotificationSystemAllowedRoutes_StableKeys(t *testing.T) {
 	assert.Len(t, notificationSystemAllowedRoutes, len(want),
 		"allow-list must have exactly %d entries — add a test if you add a route", len(want))
 }
+
+// ── ingestion-system (LLM Ingestion Service, LLD rev 2.77) ───────────────
+
+func TestParseBridgedIdentity_IngestionSystem_MapsToSentinelUUID(t *testing.T) {
+	rc, er := parseBridgedIdentity(bridgedIdentity{
+		UserIDStr:   "ingestion-system",
+		TenantIDStr: "550e8400-e29b-41d4-a716-446655440000",
+		Roles:       []string{"ingestion-system"},
+	})
+	if er != nil {
+		t.Fatalf("unexpected error: %+v", er)
+	}
+	assert.Equal(t, requestctx.IngestionSystemUUID, rc.UserID, "ingestion-system must map to the fixed sentinel UUID")
+	assert.True(t, rc.IsIngestionSystem())
+	assert.False(t, rc.IsSystem(), "ingestion-system must NOT be treated as iam-system")
+	assert.False(t, rc.IsCommercialSystem())
+	assert.False(t, rc.IsLlmSystem())
+	assert.False(t, rc.IsNotificationSystem())
+}
+
+func TestRequireInternalCaller_IngestionSystem_I17_Allowed(t *testing.T) {
+	rc := &requestctx.RequestContext{Roles: []string{"ingestion-system"}}
+	w := simulateRoute(t, "GET", "/api/v1/internal/tenants/:id/plan-context", rc)
+	assert.Equal(t, http.StatusOK, w.Code, "ingestion-system must be allowed on I-17")
+}
+
+func TestRequireInternalCaller_IngestionSystem_OtherRoutes_Forbidden(t *testing.T) {
+	rc := &requestctx.RequestContext{Roles: []string{"ingestion-system"}}
+	for _, r := range []struct{ method, path string }{
+		{"POST", "/api/v1/internal/tenants"},                        // I-1
+		{"GET", "/api/v1/internal/users/:id/memberships"},           // I-8
+		{"GET", "/api/v1/internal/tenants/:id/seat-usage"},          // I-11
+		{"GET", "/api/v1/internal/tenants/:id/locale"},              // I-9
+		{"GET", "/api/v1/internal/subscription-lapses"},             // I-16
+		{"GET", "/api/v1/internal/tenants/:id/plan-change-check"},   // I-18
+		{"POST", "/api/v1/internal/tenants/:id/members"},            // I-3
+		{"DELETE", "/api/v1/internal/tenants/:id/members/:user_id"}, // I-5
+	} {
+		t.Run(r.method+" "+r.path, func(t *testing.T) {
+			w := simulateRoute(t, r.method, r.path, rc)
+			assert.Equal(t, http.StatusForbidden, w.Code, "ingestion-system must be 403 outside I-17")
+		})
+	}
+}
+
+// TestIngestionSystemAllowedRoutes_StableKeys pins the exact allow-list. A
+// route rename would otherwise silently lock Ingestion out of I-17.
+func TestIngestionSystemAllowedRoutes_StableKeys(t *testing.T) {
+	want := []string{"GET /api/v1/internal/tenants/:id/plan-context"}
+	for _, k := range want {
+		assert.True(t, ingestionSystemAllowedRoutes[k], "allow-list must contain key %q", k)
+	}
+	assert.Len(t, ingestionSystemAllowedRoutes, len(want),
+		"allow-list must have exactly %d entries — add a test if you add a route", len(want))
+}

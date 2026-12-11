@@ -82,6 +82,13 @@ func (rc *RequestContext) IsNotificationSystem() bool {
 	return rc.HasRole(NotificationSystemPrincipal)
 }
 
+// IsIngestionSystem reports whether the caller is the ingestion-system
+// principal (the LLM Ingestion Service, LLD rev 2.77). Accepted only on
+// I-17 (plan-context) for the pre-purge erasure check (I4).
+func (rc *RequestContext) IsIngestionSystem() bool {
+	return rc.HasRole(IngestionSystemPrincipal)
+}
+
 type requestIDKey struct{}
 
 // WithRequestID returns ctx carrying the request's correlation ID

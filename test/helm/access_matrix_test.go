@@ -11,13 +11,15 @@
 //   - Istio AuthorizationPolicy (L7): exactly one ALLOW policy whose rules are
 //     the namespace rule [iam, gateway, observability] (no path limit), the
 //     workflow-app namespace rule (POST */assignee-override, GET */exists,
-//     */eligibility), the tender-app rule (GET */departments) and four
+//     */eligibility), the tender-app rule (GET */departments) and six
 //     principal rules — Billing (GET */seat-usage,
 //     */plan-change-check, notPaths /api/v1/tenants/*), Entitlements (GET
 //     */plan-context), the Signup BFF (POST /api/v1/internal/tenants and
-//     /api/v1/internal/trial-eligibility, GET /api/v1/public/tenants/resolve)
-//     and the LLM Workers (GET */memberships, notPaths /api/v1/tenants/* —
-//     I-8, LLD rev 2.69). Nothing else.
+//     /api/v1/internal/trial-eligibility, GET /api/v1/public/tenants/resolve),
+//     LLM Workers (GET */memberships, notPaths /api/v1/tenants/* —
+//     I-8, LLD rev 2.69), Notification router (GET */members, */plan-context,
+//     */locale, */memberships — rev 2.74) and LLM Ingestion (GET */plan-context
+//     — I-17 erasure check, LLD rev 2.77). Nothing else.
 //   - NetworkPolicy (L4): the billing, commercial, bff and llm-workers namespaces are
 //     admitted only together with their caller's pod labels, on the API port
 //     only; no rule admits them (or every namespace) by namespace alone.
@@ -101,6 +103,10 @@ var wantPrincipals = map[string][]op{
 	trustDomain + "/ns/tender-app/sa/llm-retrieval-generation": {
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
 	},
+	// LLM Ingestion — I-17 only (pre-purge erasure check, LLD rev 2.77 — I4).
+	trustDomain + "/ns/llm-ingestion/sa/llm-ingestion": {
+		{Methods: []string{"GET"}, Paths: []string{"*/plan-context"}},
+	},
 }
 
 // The workflow-app namespace rule — path-limited.
@@ -128,6 +134,8 @@ var podScopedNamespaces = map[string][]string{
 	"llm-workers": {"llm-workers"},
 	// notification-api and notification-dispatcher must stay out.
 	"notification": {"notification-router"},
+	// other llm-ingestion workloads (workers, jobs) must stay out.
+	"llm-ingestion": {"llm-ingestion"},
 }
 
 func TestAccessMatrix_Staging(t *testing.T) { checkAccessMatrix(t, "values-staging.yaml") }
