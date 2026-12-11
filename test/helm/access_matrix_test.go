@@ -103,8 +103,10 @@ var wantPrincipals = map[string][]op{
 	trustDomain + "/ns/tender-app/sa/llm-retrieval-generation": {
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
 	},
-	// LLM Ingestion — I-17 only (pre-purge erasure check, LLD rev 2.77 — I4).
-	trustDomain + "/ns/llm-ingestion/sa/llm-ingestion": {
+	// LLM Ingestion erase workers — I-17 only (pre-purge erasure check, LLD rev 2.77 — I4).
+	// Caller is llm-ingestion-workers-erase SA in llm-ingestion-workers namespace.
+	// NOT the ingestion API service or ingest workers (Ingestion reply 2026-12-11 §2).
+	trustDomain + "/ns/llm-ingestion-workers/sa/llm-ingestion-workers-erase": {
 		{Methods: []string{"GET"}, Paths: []string{"*/plan-context"}},
 	},
 }
@@ -134,8 +136,8 @@ var podScopedNamespaces = map[string][]string{
 	"llm-workers": {"llm-workers"},
 	// notification-api and notification-dispatcher must stay out.
 	"notification": {"notification-router"},
-	// other llm-ingestion workloads (workers, jobs) must stay out.
-	"llm-ingestion": {"llm-ingestion"},
+	// only erase-worker pods admitted; ingest-workers and API service stay out.
+	"llm-ingestion-workers": {"llm-ingestion-workers-erase"},
 }
 
 func TestAccessMatrix_Staging(t *testing.T) { checkAccessMatrix(t, "values-staging.yaml") }

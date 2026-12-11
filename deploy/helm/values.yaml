@@ -556,12 +556,17 @@ notificationCallers:
 #     treated as "gone" by the caller (Option A).
 ingestionCaller:
   enabled: false   # base default; set true in env-specific values files
-  namespace: llm-ingestion
-  serviceAccountName: llm-ingestion
+  # Caller is the erase-worker pods only (llm-ingestion-workers-erase SA in
+  # llm-ingestion-workers namespace). NOT the ingestion API service or the
+  # ingest-worker pods — neither calls I-17 (Ingestion reply 2026-12-11 §2).
+  # Names are proposals; Platform has not yet provisioned them. Update here
+  # once Platform confirms, before enabling in staging.
+  namespace: llm-ingestion-workers
+  serviceAccountName: llm-ingestion-workers-erase
   namespaceSelector:
-    kubernetes.io/metadata.name: llm-ingestion
+    kubernetes.io/metadata.name: llm-ingestion-workers
   podSelector:
-    app.kubernetes.io/name: llm-ingestion
+    app.kubernetes.io/name: llm-ingestion-workers-erase
 
 # Signup BFF (Signup BFF decision BFF-1 / C-5) — the one public-facing caller
 # of an internal route. It calls only I-1 (POST /api/v1/internal/tenants) —
