@@ -255,6 +255,10 @@ func (r *ptAuthZRepo) FindMembershipProjection(ctx context.Context, _, _ uuid.UU
 	return nil, nil
 }
 
+func (r *ptAuthZRepo) IsAutomationPrincipal(_ context.Context, _, _ uuid.UUID) (bool, error) {
+	return false, nil
+}
+
 // I-8's :id is the user, so it is not behind BindPathTenant; the handler
 // binds the ?tenant_id= tenant as the RLS tenant over a mismatched header.
 func TestGetMemberships_BindsQueryTenantAsRLSTenant(t *testing.T) {

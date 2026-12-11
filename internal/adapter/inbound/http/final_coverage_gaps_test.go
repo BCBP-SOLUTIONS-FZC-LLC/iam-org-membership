@@ -274,6 +274,10 @@ func (r *fcgAuthZRepo) FindMembershipProjection(ctx context.Context, tenantID, u
 	}, nil
 }
 
+func (r *fcgAuthZRepo) IsAutomationPrincipal(_ context.Context, _, _ uuid.UUID) (bool, error) {
+	return false, nil
+}
+
 var _ port.AuthZRepository = (*fcgAuthZRepo)(nil)
 
 // TestGetMemberships_ServiceError_503 covers internal_handler.go:421.16,424.3:

@@ -48,4 +48,11 @@ type AuthZRepository interface {
 	// domain.ErrMemberNotFound (404); the repository layer does not know
 	// about that HTTP-facing distinction.
 	FindMembershipProjection(ctx context.Context, tenantID, userID uuid.UUID) (*MembershipProjectionRow, error)
+
+	// IsAutomationPrincipal reports whether userID matches the tenant's
+	// stored automation_principal_id (Option A, §6.2.3.10). Called by
+	// GetMembership when FindMembershipProjection returns nil — a 404 for a
+	// normal caller, but a valid synthetic projection for the automation
+	// principal (AUTH-9: it has no tenant_memberships row by design).
+	IsAutomationPrincipal(ctx context.Context, tenantID, userID uuid.UUID) (bool, error)
 }

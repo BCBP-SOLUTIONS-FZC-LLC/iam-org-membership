@@ -514,6 +514,8 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	// llmSystemAllowedRoutes.
 	// notification-system (Notification router, LLD rev 2.74) is accepted on
 	// I-21/I-17/I-9/I-8 only — see notificationSystemAllowedRoutes.
+	// ingestion-system (LLM Ingestion Service, LLD rev 2.77) is accepted on
+	// I-17 only — see ingestionSystemAllowedRoutes.
 	internal := v1.Group("/internal", RequireInternalCaller())
 	internal.POST("/tenants", internalH.ProvisionTenant)             // I-1
 	internal.GET("/users/:id/memberships", internalH.GetMemberships) // I-8 HOT PATH (:id is the user; tenant from ?tenant_id=)
@@ -555,8 +557,9 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	tenantScoped.GET("/members/:user_id/eligibility", internalH.CheckAssigneeEligibility) // I-19
 	// I-20 — Tender Service department-name lookup (TND-OM-P3). Mirrors P-3
 	// but accepts iam-system so no forwarded user session is required.
-	tenantScoped.GET("/departments", internalH.ListDepartments)   // I-20
-	tenantScoped.GET("/owner-contact", internalH.GetOwnerContact) // I-22 (Gap 2 — Tender export notify)
+	tenantScoped.GET("/departments", internalH.ListDepartments)                 // I-20
+	tenantScoped.GET("/owner-contact", internalH.GetOwnerContact)               // I-22 (Gap 2 — Tender export notify)
+	tenantScoped.PUT("/automation-principal", internalH.SetAutomationPrincipal) // I-23 (§6.2.3.10 — RP after mintPlatformAutomation)
 	// C-IAM-5 — active member ids by tenant role or department, for the
 	// Notification router (Notification hand-off §3). Optional so a router
 	// built without the roster service simply omits the route.

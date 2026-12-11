@@ -487,6 +487,12 @@ func (s *TenantService) setCached(ctx context.Context, t *domain.Tenant) {
 	_ = s.cache.Set(ctx, cacheKeyTenant(t.ID), raw, tenantCacheTTL)
 }
 
+// SetAutomationPrincipalID stores the Keycloak sub UUID of the tenant's
+// platform-automation principal. Called by I-23 (Realm Provisioner after mint).
+func (s *TenantService) SetAutomationPrincipalID(ctx context.Context, tenantID, keycloakSub uuid.UUID) error {
+	return s.tenants.SetAutomationPrincipalID(ctx, tenantID, keycloakSub)
+}
+
 func (s *TenantService) invalidateCache(ctx context.Context, tenantID uuid.UUID) {
 	if s.cache == nil {
 		return

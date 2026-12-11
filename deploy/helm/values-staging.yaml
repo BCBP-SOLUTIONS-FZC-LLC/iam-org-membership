@@ -51,3 +51,9 @@ llmApiCaller:
 # (Istio) and pod label (NetworkPolicy).
 notificationCallers:
   enabled: true
+
+# LLM Ingestion Service — I-17 GET */plan-context only (pre-purge erasure
+# check, LLD rev 2.77 — I4). Admitted by SPIFFE principal (Istio) and pod
+# label (NetworkPolicy). Namespace: llm-ingestion, SA: llm-ingestion.
+ingestionCaller:
+  enabled: true

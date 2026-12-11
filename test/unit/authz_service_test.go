@@ -17,11 +17,19 @@ import (
 )
 
 type fakeAuthZRepo struct {
-	findFn func(ctx context.Context, tenantID, userID uuid.UUID) (*port.MembershipProjectionRow, error)
+	findFn   func(ctx context.Context, tenantID, userID uuid.UUID) (*port.MembershipProjectionRow, error)
+	isAutoFn func(ctx context.Context, tenantID, userID uuid.UUID) (bool, error)
 }
 
 func (f *fakeAuthZRepo) FindMembershipProjection(ctx context.Context, tenantID, userID uuid.UUID) (*port.MembershipProjectionRow, error) {
 	return f.findFn(ctx, tenantID, userID)
+}
+
+func (f *fakeAuthZRepo) IsAutomationPrincipal(ctx context.Context, tenantID, userID uuid.UUID) (bool, error) {
+	if f.isAutoFn != nil {
+		return f.isAutoFn(ctx, tenantID, userID)
+	}
+	return false, nil
 }
 
 var _ port.AuthZRepository = (*fakeAuthZRepo)(nil)

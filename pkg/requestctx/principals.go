@@ -47,6 +47,17 @@ const (
 	// notification-system principal, outside the a1/c1/d1 values so all four
 	// are distinguishable in logs and audit entries.
 	NotificationSystemSentinelUUID = "00000000-0000-0000-0000-0000000000e1"
+
+	// IngestionSystemPrincipal is the reserved role string for the LLM
+	// Ingestion Service. Accepted ONLY on I-17 (plan-context) so the
+	// erasure-check before a corpus purge can verify tenant status (I4,
+	// LLD rev 2.77). Option A: 404 is treated as "gone" with the 3-day soak.
+	IngestionSystemPrincipal = "ingestion-system"
+
+	// IngestionSystemSentinelUUID is the fixed UUID assigned to the
+	// ingestion-system principal, outside the a1/c1/d1/e1 values so all five
+	// are distinguishable in logs and audit entries.
+	IngestionSystemSentinelUUID = "00000000-0000-0000-0000-0000000000f1"
 )
 
 // CommercialSystemUUID is the sentinel UUID for commercial-system callers,
@@ -60,3 +71,7 @@ var LlmSystemUUID = uuid.MustParse(LlmSystemSentinelUUID)
 // NotificationSystemUUID is the sentinel UUID for notification-system callers,
 // exported so domain/service code can guard against it being enrolled as a member.
 var NotificationSystemUUID = uuid.MustParse(NotificationSystemSentinelUUID)
+
+// IngestionSystemUUID is the sentinel UUID for ingestion-system callers,
+// exported so domain/service code can guard against it being enrolled as a member.
+var IngestionSystemUUID = uuid.MustParse(IngestionSystemSentinelUUID)

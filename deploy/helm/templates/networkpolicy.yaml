@@ -156,6 +156,26 @@ spec:
           protocol: TCP
     {{- end }}
 
+    # LLM Ingestion (ingestionCaller) — the llm-ingestion pods only, never the
+    # whole llm-ingestion namespace. L4 only: the Istio AuthorizationPolicy,
+    # where enabled, limits them to GET */plan-context (I-17); app layer
+    # ingestionSystemAllowedRoutes enforces the same restriction.
+    {{- if .Values.ingestionCaller.enabled }}
+    {{- if not .Values.ingestionCaller.podSelector }}
+    {{- fail "ingestionCaller.podSelector is required: an empty selector would admit every pod in the llm-ingestion namespace." }}
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.ingestionCaller.namespaceSelector | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.ingestionCaller.podSelector | nindent 14 }}
+      ports:
+        - port: {{ .Values.service.port }}
+          protocol: TCP
+    {{- end }}
+
     # Signup BFF (signupBffCaller) — the bff-signup pods only, never the whole
     # bff namespace (BFF-1). L4 only: the Istio AuthorizationPolicy, where
     # enabled, limits them to POST /api/v1/internal/tenants (I-1).

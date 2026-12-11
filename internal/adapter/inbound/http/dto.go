@@ -275,6 +275,14 @@ type TenantOwnerContactResponse struct {
 	OwnerUserIDs []uuid.UUID `json:"owner_user_ids"`
 }
 
+// SetAutomationPrincipalRequest is the I-23 body.
+// keycloak_sub is the Keycloak service-account user UUID (sub) returned by
+// CreateServiceAccountClient — the same UUID that appears as x-user-id on
+// every automated call from the platform-automation principal.
+type SetAutomationPrincipalRequest struct {
+	KeycloakSub uuid.UUID `json:"keycloak_sub" binding:"required"`
+}
+
 // OperatorMemberItem is one O-10 row: id and tenant roles only.
 type OperatorMemberItem struct {
 	UserID uuid.UUID `json:"user_id" format:"uuid"`

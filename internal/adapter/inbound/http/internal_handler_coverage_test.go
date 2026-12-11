@@ -342,6 +342,10 @@ func (f *ihAuthZRepo) FindMembershipProjection(ctx context.Context, tenantID, us
 	return nil, nil
 }
 
+func (f *ihAuthZRepo) IsAutomationPrincipal(_ context.Context, _, _ uuid.UUID) (bool, error) {
+	return false, nil
+}
+
 // I8-H-FULL-01: full happy path → 200 with a real projection.
 func TestGetMemberships_FullHappyPath_200(t *testing.T) {
 	tenantID, userID := uuid.New(), uuid.New()

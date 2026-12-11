@@ -49,3 +49,14 @@ DLA-4867-1 exp:2026-12-31
 # (checked 2026-11-03). Remove this entry and bump x/crypto once a tagged
 # release carries the fix.
 GO-2026-5932 exp:2026-12-03
+
+# CVE-2026-97050: Excessive memory consumption from unused JSON errors in
+# encoding/json decoding (Trivy: UNKNOWN; the CI gate fails on UNKNOWN).
+# Trivy flags stdlib v1.26.12 in all three binaries.
+# Not exploitable here: govulncheck reports 0 reachable vulnerabilities —
+# the vulnerable code path in encoding/json is not reachable from our call
+# sites (confirmed make vuln-check 2026-12-11).
+# Blocked upstream: the fix landed only in go1.27.5 (a major version bump).
+# Remove this entry and upgrade to go1.27.x once the team has validated the
+# major-version migration.
+CVE-2026-97050 exp:2027-03-11

@@ -42,6 +42,7 @@ type bridgedIdentity struct {
 //   - "commercial-system" → CommercialSystemUUID (CD-19)
 //   - "llm-system"        → LlmSystemUUID (llm-workers, LLD rev 2.69)
 //   - "notification-system" → NotificationSystemUUID (Notification router, LLD rev 2.74)
+//   - "ingestion-system"  → IngestionSystemUUID (LLM Ingestion Service, LLD rev 2.77)
 func parseBridgedIdentity(in bridgedIdentity) (*requestctx.RequestContext, *problem.Error) {
 	var userID uuid.UUID
 	switch in.UserIDStr {
@@ -53,6 +54,8 @@ func parseBridgedIdentity(in bridgedIdentity) (*requestctx.RequestContext, *prob
 		userID = requestctx.LlmSystemUUID
 	case requestctx.NotificationSystemPrincipal:
 		userID = requestctx.NotificationSystemUUID
+	case requestctx.IngestionSystemPrincipal:
+		userID = requestctx.IngestionSystemUUID
 	default:
 		id, err := uuid.Parse(in.UserIDStr)
 		if err != nil {
@@ -144,8 +147,8 @@ func RequireJSONContentType() gin.HandlerFunc {
 // this middleware is defense-in-depth.
 //
 // Deprecated: prefer RequireInternalCaller for the internal group, which also
-// accepts commercial-system on the three CD-19 routes, llm-system on I-8 and
-// notification-system on I-21/I-17/I-9/I-8.
+// accepts commercial-system on the three CD-19 routes, llm-system on I-8,
+// notification-system on I-21/I-17/I-9/I-8, and ingestion-system on I-17.
 // RequireSystemRole is
 // kept for any caller that explicitly wants iam-system-only access.
 func RequireSystemRole() gin.HandlerFunc {
@@ -191,6 +194,15 @@ var notificationSystemAllowedRoutes = map[string]bool{
 	"GET /api/v1/internal/users/:id/memberships":    true, // I-8  — a user's tenants
 }
 
+// ingestionSystemAllowedRoutes is the per-route allow-list for the
+// ingestion-system principal (LLM Ingestion Service, LLD rev 2.77 — I4).
+// Ingestion calls I-17 to verify tenant status before purging a corpus:
+// 404 means the tenant is gone or offboarded (Option A, 3-day soak).
+// Only I-17 is admitted; write routes and all other reads are refused.
+var ingestionSystemAllowedRoutes = map[string]bool{
+	"GET /api/v1/internal/tenants/:id/plan-context": true, // I-17 — erasure-check
+}
+
 // RequireInternalCaller gates /api/v1/internal/* routes. It accepts:
 //   - iam-system principal on every internal route (existing AUTH-5 behaviour)
 //   - commercial-system principal on the three CD-19 routes only
@@ -198,9 +210,10 @@ var notificationSystemAllowedRoutes = map[string]bool{
 //   - llm-system principal on I-8 only (see llmSystemAllowedRoutes)
 //   - notification-system principal on I-21, I-17, I-9 and I-8 only (see
 //     notificationSystemAllowedRoutes)
+//   - ingestion-system principal on I-17 only (see ingestionSystemAllowedRoutes)
 //
-// Any other caller, or a commercial-system / llm-system / notification-system caller on a route
-// outside its allow-list, receives 403 insufficient_role. NetworkPolicy + Istio AuthorizationPolicy
+// Any other caller, or a restricted principal on a route outside its allow-list,
+// receives 403 insufficient_role. NetworkPolicy + Istio AuthorizationPolicy
 // are the primary defence; this middleware is application-layer defence-in-depth.
 func RequireInternalCaller() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -242,6 +255,16 @@ func RequireInternalCaller() gin.HandlerFunc {
 				return
 			}
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("notification-system is not authorised on this internal route"))
+			return
+		}
+		if rc.IsIngestionSystem() {
+			// ingestion-system: I-17 only (pre-purge erasure check, LLD rev 2.77).
+			key := c.Request.Method + " " + c.FullPath()
+			if ingestionSystemAllowedRoutes[key] {
+				c.Next()
+				return
+			}
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("ingestion-system is not authorised on this internal route"))
 			return
 		}
 		gincommon.AbortWithProblem(c, problem.NewForbiddenError("internal route requires iam-system role"))
@@ -463,8 +486,8 @@ func toDomainProblem(err error) error {
 // RejectSystemPrincipal enforces AUTH-5: the reserved system principal
 // (iam-system, …00a1) is accepted only on /api/v1/internal/* routes. The
 // other reserved principals — commercial-system (…00c1, CD-19) and
-// llm-system (…00d1) and notification-system (…00e1) — are refused the same
-// way (LLD rev 2.69, 2.74). On
+// llm-system (…00d1) and notification-system (…00e1) and ingestion-system
+// (…00f1) — are refused the same way (LLD rev 2.69, 2.74, 2.77). On
 // tenant-facing and operator routes it is refused with 403 and never widens
 // access (BUG-7). Register it first on those groups, before any gate that
 // would otherwise skip its checks for iam-system.
@@ -476,7 +499,8 @@ func RejectSystemPrincipal() gin.HandlerFunc {
 		if ok && (rc.IsSystem() || rc.UserID == uuid.Nil || rc.UserID.String() == requestctx.IamSystemSentinelUUID ||
 			rc.IsCommercialSystem() || rc.UserID == requestctx.CommercialSystemUUID ||
 			rc.IsLlmSystem() || rc.UserID == requestctx.LlmSystemUUID ||
-			rc.IsNotificationSystem() || rc.UserID == requestctx.NotificationSystemUUID) {
+			rc.IsNotificationSystem() || rc.UserID == requestctx.NotificationSystemUUID ||
+			rc.IsIngestionSystem() || rc.UserID == requestctx.IngestionSystemUUID) {
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("the system principal is accepted only on internal routes").
 				WithCode(apierrors.CodeInsufficientRole))
 			return

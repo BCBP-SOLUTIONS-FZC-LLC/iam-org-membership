@@ -162,3 +162,22 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 	}
 	return out, nil
 }
+
+// IsAutomationPrincipal checks whether userID matches the tenant's stored
+// automation_principal_id (Option A, §6.2.3.10). One EXISTS query — no join,
+// no membership row required (AUTH-9: the automation principal has none).
+func (r *AuthZRepository) IsAutomationPrincipal(ctx context.Context, tenantID, userID uuid.UUID) (bool, error) {
+	var exists bool
+	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM tenants
+				WHERE id = $1
+				  AND automation_principal_id = $2
+				  AND deleted_at IS NULL
+			)`,
+			tenantID, userID,
+		).Scan(&exists)
+	})
+	return exists, err
+}

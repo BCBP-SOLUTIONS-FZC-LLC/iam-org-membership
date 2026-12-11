@@ -1066,3 +1066,40 @@ func (h *InternalHandler) GetOwnerContact(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, TenantOwnerContactResponse{OwnerUserIDs: ids})
 }
+
+// SetAutomationPrincipal is I-23 — stores the Keycloak sub UUID of the
+// tenant's platform-automation principal so I-8 can return a synthetic
+// projection instead of 404 (Option A, §6.2.3.10). Called by Realm
+// Provisioner after every mintPlatformAutomation succeeds (RP-1/RP-2/RP-3).
+//
+// @Summary      I-23 — Register automation principal sub (Realm Provisioner)
+// @Description  Stores the Keycloak service-account user UUID (sub) for the tenant's platform-automation principal. I-8 uses this to return is_automation_principal:true instead of 404 for automated callers. Idempotent — a re-mint with a new sub just overwrites. Caller: Realm Provisioner (iam-system principal).
+// @Tags         internal
+// @Accept       json
+// @Param        id   path  string                         true  "Tenant UUID"  format(uuid)
+// @Param        body body  SetAutomationPrincipalRequest  true  "Keycloak sub"
+// @Success      204
+// @Failure      400  {object}  ProblemResponse
+// @Failure      403  {object}  ProblemResponse
+// @Failure      404  {object}  ProblemResponse
+// @Security     UserID
+// @Security     TenantID
+// @Security     TenantRoles
+// @Router       /internal/tenants/{id}/automation-principal [put]
+func (h *InternalHandler) SetAutomationPrincipal(c *gin.Context) {
+	tenantID, err := parseTenantIDParam(c)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	var req SetAutomationPrincipalRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		HandleError(c, domain.NewError(domain.ErrValidation, "invalid request body"))
+		return
+	}
+	if err := h.tenants.SetAutomationPrincipalID(c.Request.Context(), tenantID, req.KeycloakSub); err != nil {
+		HandleError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

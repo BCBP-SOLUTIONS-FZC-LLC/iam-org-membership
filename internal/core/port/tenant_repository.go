@@ -136,6 +136,13 @@ type TenantRepository interface {
 	// HardDeleteTenant removes the tenant row itself (trial hard-delete path).
 	// ON DELETE CASCADE wipes all child tables in the same transaction.
 	HardDeleteTenant(ctx context.Context, id uuid.UUID) error
+
+	// SetAutomationPrincipalID stores the Keycloak service-account user UUID
+	// (sub) of the tenant's platform-automation principal (Option A, §6.2.3.10).
+	// Called by I-23 after Realm Provisioner mints or re-mints the principal.
+	// Idempotent — a re-mint with a new sub just overwrites. Returns
+	// ErrTenantNotFound when the tenant row does not exist or is soft-deleted.
+	SetAutomationPrincipalID(ctx context.Context, tenantID, keycloakSub uuid.UUID) error
 }
 
 // TenantProjectionLock is the EVT-14 snapshot under FOR UPDATE.
@@ -254,5 +261,8 @@ func (TenantRepositoryNoop) ApplyLifecyclePatch(context.Context, uuid.UUID, Tena
 }
 func (TenantRepositoryNoop) WipeTenantChildren(context.Context, uuid.UUID) error { return nil }
 func (TenantRepositoryNoop) HardDeleteTenant(context.Context, uuid.UUID) error   { return nil }
+func (TenantRepositoryNoop) SetAutomationPrincipalID(context.Context, uuid.UUID, uuid.UUID) error {
+	return nil
+}
 
 var _ TenantRepository = TenantRepositoryNoop{}
