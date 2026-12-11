@@ -871,6 +871,13 @@ definitions:
         format: uuid
         type: string
     type: object
+  http.SetAutomationPrincipalRequest:
+    properties:
+      keycloak_sub:
+        type: string
+    required:
+    - keycloak_sub
+    type: object
   http.SubscriptionLapseItem:
     properties:
       cancelled_at:
@@ -1207,6 +1214,49 @@ paths:
       - TenantID: []
       - TenantRoles: []
       summary: I-2 — RP sets realm_id + realm_type + keycloak_shard atomically
+      tags:
+      - internal
+  /internal/tenants/{id}/automation-principal:
+    put:
+      consumes:
+      - application/json
+      description: 'Stores the Keycloak service-account user UUID (sub) for the tenant''s
+        platform-automation principal. I-8 uses this to return is_automation_principal:true
+        instead of 404 for automated callers. Idempotent — a re-mint with a new sub
+        just overwrites. Caller: Realm Provisioner (iam-system principal).'
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Keycloak sub
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.SetAutomationPrincipalRequest'
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/http.ProblemResponse'
+      security:
+      - UserID: []
+      - TenantID: []
+      - TenantRoles: []
+      summary: I-23 — Register automation principal sub (Realm Provisioner)
       tags:
       - internal
   /internal/tenants/{id}/departments:

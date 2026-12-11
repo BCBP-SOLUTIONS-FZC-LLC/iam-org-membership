@@ -242,6 +242,71 @@
                 ]
             }
         },
+        "/internal/tenants/{id}/automation-principal": {
+            "put": {
+                "description": "Stores the Keycloak service-account user UUID (sub) for the tenant's platform-automation principal. I-8 uses this to return is_automation_principal:true instead of 404 for automated callers. Idempotent — a re-mint with a new sub just overwrites. Caller: Realm Provisioner (iam-system principal).",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "I-23 — Register automation principal sub (Realm Provisioner)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Keycloak sub",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.SetAutomationPrincipalRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            }
+        },
         "/internal/tenants/{id}/departments": {
             "get": {
                 "description": "Returns tenant_departments joined with the global catalog. iam-system only. Used by Tender Service for department-name lookup (Tender HLD §14.1).",
@@ -4607,6 +4672,17 @@
                 "tenant_id": {
                     "type": "string",
                     "format": "uuid"
+                }
+            }
+        },
+        "http.SetAutomationPrincipalRequest": {
+            "type": "object",
+            "required": [
+                "keycloak_sub"
+            ],
+            "properties": {
+                "keycloak_sub": {
+                    "type": "string"
                 }
             }
         },
