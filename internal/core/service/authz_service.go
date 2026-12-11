@@ -60,6 +60,11 @@ type MembershipProjection struct {
 	// shape. Corrected: previously an object keyed by flag name
 	// (`effective_feature_flags`), which didn't match the LLD.
 	FeatureFlags []string `json:"feature_flags"`
+	// IsAutomationPrincipal is true when the caller is the tenant's
+	// platform-automation service account (AUTH-9, Option A §6.2.3.10).
+	// It has no membership row by design; this synthetic field lets LLM and
+	// Workflow identify it without checking roles/departments (which are empty).
+	IsAutomationPrincipal bool `json:"is_automation_principal,omitempty"`
 }
 
 // readOnlyForStatus returns true for subscription states that must render
@@ -91,6 +96,19 @@ func (s *AuthZService) GetMembership(ctx context.Context, tenantID, userID uuid.
 		return nil, err
 	}
 	if proj == nil {
+		// No membership row — check if caller is the tenant's automation
+		// principal (Option A, §6.2.3.10; AUTH-9: it has no row by design).
+		isAuto, autoErr := s.repo.IsAutomationPrincipal(ctx, tenantID, userID)
+		if autoErr == nil && isAuto {
+			return &MembershipProjection{
+				UserID:                userID,
+				TenantID:              tenantID,
+				IsAutomationPrincipal: true,
+				Roles:                 []domain.TenantRoleCode{},
+				Departments:           []domain.DeptMembershipView{},
+				FeatureFlags:          []string{},
+			}, nil
+		}
 		return nil, domain.NewError(domain.ErrMemberNotFound, "no active membership in this tenant")
 	}
 	s.setCached(ctx, proj, gens)

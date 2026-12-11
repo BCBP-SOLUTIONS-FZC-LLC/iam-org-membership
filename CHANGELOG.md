@@ -6,6 +6,13 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added (2026-12-10 — Automation principal gap closed: I-23 + I-8 synthetic projection, LLD rev 2.76, migration 000014)
+
+- **New route I-23** `PUT /api/v1/internal/tenants/:id/automation-principal` body `{keycloak_sub: uuid}` — Realm Provisioner registers the Keycloak service-account user UUID (sub) of the tenant's `platform-automation` principal after every mint. Idempotent. `iam-system` only; admitted via same-namespace NetworkPolicy rule. `TenantService.SetAutomationPrincipalID` → `TenantRepository.SetAutomationPrincipalID` (single `UPDATE tenants SET automation_principal_id = $2`). Active endpoint total 49 → 50.
+- **I-8 automation principal detection** — `AuthZService.GetMembership` now checks `AuthZRepository.IsAutomationPrincipal` (single `EXISTS` query on `tenants.automation_principal_id`) when `FindMembershipProjection` returns no row. On match returns a synthetic `MembershipProjection{is_automation_principal:true, roles:[], departments:[], feature_flags:[]}` instead of `404 member_not_found`. Unblocks LLM W-4, W-7 and automatic outline release (§6.2.3.10, §7.3.18).
+- **Migration `000014_automation_principal_id`** — adds `tenants.automation_principal_id uuid NULL` with partial index `idx_tenants_automation_principal_id` (non-null, non-deleted rows). Down migration drops the index and column.
+- **LLD rev 2.76** — new revision entry covering all of the above; endpoint catalogue adds I-23; I-8 description updated; migration list and tenant invariant T-19 added; endpoint count updated to 50.
+
 ### Changed (2026-12-06 — docs alignment: endpoint count 49, LLD v2.75, migration 000013, RFC 9457 cache-key update)
 
 - **Active endpoint count corrected to 49** in README, `.claude/CLAUDE.md`, LLD §5 formula, and LLD §5.1 live-total arithmetic. Previous claims of 45 (LLD formula), 48 (CLAUDE.md), and 45 (README) all predated I-21 (rev 2.72), P-36/P-37 (rev 2.73), and CR-4; the router now registers 49 routes when all optional handlers are wired. README section headers corrected: Public routes (22) → (24), Internal routes (17) → (19).

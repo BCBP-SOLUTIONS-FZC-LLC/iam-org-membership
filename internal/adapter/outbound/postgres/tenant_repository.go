@@ -681,6 +681,25 @@ func (r *TenantRepository) HardDeleteTenant(ctx context.Context, id uuid.UUID) e
 
 // optimisticConflictOrNotFound probes the row without a version predicate
 // so callers get the right error code (CONC-3 vs 404).
+// SetAutomationPrincipalID stores the Keycloak service-account user UUID for
+// the tenant's platform-automation principal (I-23, Option A, §6.2.3.10).
+// Idempotent — a re-mint with a new sub just overwrites the previous value.
+func (r *TenantRepository) SetAutomationPrincipalID(ctx context.Context, tenantID, keycloakSub uuid.UUID) error {
+	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+		result, err := tx.Exec(ctx,
+			`UPDATE tenants SET automation_principal_id = $2 WHERE id = $1 AND deleted_at IS NULL`,
+			tenantID, keycloakSub,
+		)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() == 0 {
+			return domain.NewError(domain.ErrTenantNotFound, "tenant not found")
+		}
+		return nil
+	})
+}
+
 func (r *TenantRepository) optimisticConflictOrNotFound(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	row := tx.QueryRow(ctx, `SELECT record_version, updated_at FROM tenants WHERE id = $1 AND deleted_at IS NULL`, id)
 	var currentVersion int64
