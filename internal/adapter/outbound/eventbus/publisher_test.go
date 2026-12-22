@@ -60,11 +60,18 @@ type fakeCodec struct {
 	schemaID  string
 }
 
-func (f fakeCodec) Encode(context.Context, string, []byte) ([]byte, string, error) {
+func (f fakeCodec) Encode(_ context.Context, _ string, payload json.RawMessage) ([]byte, string, error) {
 	if f.encodeErr != nil {
 		return nil, "", f.encodeErr
 	}
-	return f.encoded, f.schemaID, nil
+	if f.encoded != nil {
+		return f.encoded, f.schemaID, nil
+	}
+	return payload, f.schemaID, nil
+}
+
+func (fakeCodec) Decode(_ context.Context, _ string, encoded []byte) (json.RawMessage, error) {
+	return json.RawMessage(encoded), nil
 }
 
 func TestPublisher_Enqueue_MarshalPayloadFailure(t *testing.T) {

@@ -27,11 +27,15 @@ var schemasFS embed.FS
 // the embedded JSON Schema for its event type before delegating the encode.
 // A validation failure fails the outbox insert (EVT-10) — a malformed event
 // is rejected at the source rather than discovered by a downstream consumer.
+// It satisfies events.Codec so it can be passed to any platform-events API
+// that accepts a codec (Publisher, outbox.Runner WithCodec, SNSPublisher).
 type ValidatingCodec struct {
 	inner   Codec
 	schemas map[string]*jsonschema.Schema
 	mu      sync.RWMutex
 }
+
+var _ Codec = (*ValidatingCodec)(nil) // compile-time: ValidatingCodec satisfies events.Codec
 
 // NewValidatingCodec loads every schemas/*.json file at construction and
 // caches the compiled schemas. Encode fails closed (EVT-10): a payload for
@@ -92,11 +96,20 @@ var ErrNoSchema = errors.New("no compiled schema registered for this event type"
 // compiled schema is an error, not a skipped/soft-passed validation, so a
 // new event type shipped without a matching embedded schema can never reach
 // the outbox unvalidated.
-func (c *ValidatingCodec) Encode(ctx context.Context, eventType string, payload []byte) ([]byte, string, error) {
+func (c *ValidatingCodec) Encode(ctx context.Context, eventType string, payload json.RawMessage) ([]byte, string, error) {
 	if err := c.Validate(eventType, payload); err != nil {
 		return nil, "", err
 	}
 	return c.inner.Encode(ctx, eventType, payload)
+}
+
+// Decode delegates to the inner codec without additional validation — schema
+// validation on the consume path is handled separately by the inbound SQS
+// pipeline's ValidatorFunc (sqspipeline/inbound_schema.go). Implementing
+// Decode here satisfies events.Codec so ValidatingCodec can be used
+// wherever events.Codec is accepted (outbox runner WithCodec, Publisher).
+func (c *ValidatingCodec) Decode(ctx context.Context, schemaID string, encoded []byte) (json.RawMessage, error) {
+	return c.inner.Decode(ctx, schemaID, encoded)
 }
 
 // Validate checks payload against the embedded schema for eventType. It
@@ -104,7 +117,7 @@ func (c *ValidatingCodec) Encode(ctx context.Context, eventType string, payload 
 // inbound SQS consumer's schema check (consumed events, before Handle).
 // Returns an error wrapping ErrNoSchema when eventType has no schema; any
 // other error means the payload violates its schema or isn't JSON.
-func (c *ValidatingCodec) Validate(eventType string, payload []byte) error {
+func (c *ValidatingCodec) Validate(eventType string, payload json.RawMessage) error {
 	c.mu.RLock()
 	sch, ok := c.schemas[eventType]
 	c.mu.RUnlock()
