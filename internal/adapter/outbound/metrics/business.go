@@ -224,12 +224,21 @@ var (
 	PublicTenantResolve *prometheus.CounterVec
 
 	// CatalogCacheInvalidated counts successful catalog cache evictions by
-	// catalog-orgm-q consumers: DepartmentCatalogChanged (om:departments),
-	// PlanCatalogChanged (om:plans + per-plan generation), and
-	// RoleCatalogChanged (om:roles:{tenant_id} — ADR-0009 Option C).
-	// All three share this counter; the consumer logs carry the catalog type
-	// for per-type attribution.
-	CatalogCacheInvalidated prometheus.Counter
+	// catalog-orgm-q consumers, labelled by catalog_type so dashboards and
+	// alerts can distinguish:
+	//   departments — DepartmentCatalogChanged (om:departments primary + stale)
+	//   plans       — PlanCatalogChanged (om:plans primary + stale + per-plan gen)
+	//   roles       — RoleCatalogChanged (om:roles:{tenant_id} — ADR-0009 Option C)
+	// Standard rule 3 (differentiation through labels): a plain counter
+	// cannot distinguish which catalog drove the invalidation, so an alert
+	// on a stale-roles rate would be impossible without the label.
+	CatalogCacheInvalidated *prometheus.CounterVec
+
+	// RoleMemberList counts GET /internal/tenants/:id/roles/:role_id/members
+	// (ListMembersByRoleID) calls by result: success or error. Same pattern
+	// as DepartmentList (I-20). Tier 3 — only this service owns the
+	// tenant_roles table and can serve this query.
+	RoleMemberList *prometheus.CounterVec
 
 	// CacheInvalidationFailed counts failed Valkey DELs by key family
 	// (key_type = tenant, memberships, members, ...). The DEL is never
@@ -449,12 +458,30 @@ type Recorder struct{}
 // IncRealmSyncFailed satisfies jobs.Metrics.
 func (Recorder) IncRealmSyncFailed(stage string) { IncRealmSyncFailed(stage) }
 
+// CatalogType label values for CatalogCacheInvalidated — bounded set,
+// pre-warmed at startup. Maps to the catalog-orgm-q event that drove the
+// eviction.
+const (
+	CatalogTypeDepartments = "departments"
+	CatalogTypePlans       = "plans"
+	CatalogTypeRoles       = "roles"
+)
+
 // IncCatalogCacheInvalidated records one successful catalog cache eviction
-// by the catalog-orgm-q consumer (departments, plans, or roles — ADR-0009).
-// Nil-safe.
-func IncCatalogCacheInvalidated() {
+// by the catalog-orgm-q consumer. catalogType must be one of
+// CatalogTypeDepartments, CatalogTypePlans, or CatalogTypeRoles (standard
+// rule 3: shared metric differentiation through labels). Nil-safe.
+func IncCatalogCacheInvalidated(catalogType string) {
 	if CatalogCacheInvalidated != nil {
-		CatalogCacheInvalidated.Inc()
+		CatalogCacheInvalidated.WithLabelValues(catalogType).Inc()
+	}
+}
+
+// IncRoleMemberList records one GET /internal/tenants/:id/roles/:role_id/members
+// outcome. result is "success" or "error". Nil-safe.
+func IncRoleMemberList(result string) {
+	if RoleMemberList != nil {
+		RoleMemberList.WithLabelValues(result).Inc()
 	}
 }
 
@@ -806,9 +833,14 @@ func registerServiceMetrics() {
 		"iam_org_membership_public_tenant_resolve_total",
 		"PUB-1 pre-login tenant/realm resolution lookups served, by result.",
 		"result"))
-	CatalogCacheInvalidated = must(gincommon.NewCounter(nil,
+	CatalogCacheInvalidated = must(gincommon.NewCounterVec(nil,
 		"iam_org_membership_catalog_cache_invalidated_total",
-		"Catalog cache invalidations via catalog-orgm-q: DepartmentCatalogChanged (om:departments), PlanCatalogChanged (om:plans), and RoleCatalogChanged (om:roles:{tenant_id} — ADR-0009) events that successfully cleared their primary+stale cache keys."))
+		"Successful catalog cache evictions via catalog-orgm-q, by catalog_type: departments (DepartmentCatalogChanged, om:departments), plans (PlanCatalogChanged, om:plans), or roles (RoleCatalogChanged, om:roles:{tenant_id} — ADR-0009). Label required by standard rule 3: differentiation through labels.",
+		"catalog_type"))
+	RoleMemberList = must(gincommon.NewCounterVec(nil,
+		"iam_org_membership_role_member_list_total",
+		"GET /internal/tenants/:id/roles/:role_id/members (ListMembersByRoleID) outcomes by result: success or error. Notification router and Tender Service call this to find Director/MD role holders.",
+		"result"))
 	CacheInvalidationFailed = must(gincommon.NewCounterVec(nil,
 		"iam_org_membership_cache_invalidation_failed_total",
 		"Valkey cache invalidations (DEL) that failed, by key_type. Never retried: each increment is an entry that may be served stale until its TTL (CACHE-2/CACHE-9).",
@@ -932,4 +964,9 @@ func prewarm() {
 	for _, op := range []string{"get", "mget", "set", "setnx", "del"} {
 		CacheErrors.WithLabelValues(op)
 	}
+	for _, ct := range []string{CatalogTypeDepartments, CatalogTypePlans, CatalogTypeRoles} {
+		CatalogCacheInvalidated.WithLabelValues(ct)
+	}
+	RoleMemberList.WithLabelValues("success")
+	RoleMemberList.WithLabelValues("error")
 }

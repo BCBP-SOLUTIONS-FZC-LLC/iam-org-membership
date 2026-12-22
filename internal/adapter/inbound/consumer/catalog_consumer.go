@@ -128,7 +128,7 @@ func (c *CatalogConsumer) clearDepartments(ctx context.Context, env events.Envel
 			"event_type", env.Type, "primary_key", omDepartmentsKey, "event_id", env.ID, "error", err)
 		return
 	}
-	metrics.IncCatalogCacheInvalidated()
+	metrics.IncCatalogCacheInvalidated(metrics.CatalogTypeDepartments)
 	c.log.InfoContext(ctx, "catalog consumer: cleared catalog cache keys",
 		"event_type", env.Type, "primary_key", omDepartmentsKey, "stale_key", omDepartmentsStaleKey, "event_id", env.ID)
 }
@@ -149,7 +149,7 @@ func (c *CatalogConsumer) handlePlanChanged(ctx context.Context, env events.Enve
 				return fmt.Errorf("catalog consumer: bump %s: %w", port.PlanGenerationKey(p), err)
 			}
 		}
-		metrics.IncCatalogCacheInvalidated()
+		metrics.IncCatalogCacheInvalidated(metrics.CatalogTypePlans)
 		c.log.InfoContext(txCtx, "catalog consumer: plan catalog changed — cleared om:plans and retired cached I-8 projections",
 			"event_id", env.ID, "plans", plans)
 		return nil
@@ -187,7 +187,7 @@ func (c *CatalogConsumer) handleRoleChanged(ctx context.Context, env events.Enve
 				"event_type", env.Type, "tenant_id", tenantID, "event_id", env.ID, "error", err)
 			return nil // ack the message; next CAT-I3 round-trip will re-populate
 		}
-		metrics.IncCatalogCacheInvalidated()
+		metrics.IncCatalogCacheInvalidated(metrics.CatalogTypeRoles)
 		c.log.InfoContext(txCtx, "catalog consumer: cleared role catalog cache",
 			"event_type", env.Type, "tenant_id", tenantID, "event_id", env.ID)
 		return nil

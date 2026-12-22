@@ -1097,9 +1097,11 @@ func (h *InternalHandler) ListMembersByRoleID(c *gin.Context) {
 	}
 	entries, err := h.membership.ListRoleMembers(c.Request.Context(), tenantID, roleID)
 	if err != nil {
+		metrics.IncRoleMemberList("error")
 		HandleError(c, err)
 		return
 	}
+	metrics.IncRoleMemberList("success")
 	c.JSON(http.StatusOK, MembersByRoleResponse{Members: entries})
 }
 
