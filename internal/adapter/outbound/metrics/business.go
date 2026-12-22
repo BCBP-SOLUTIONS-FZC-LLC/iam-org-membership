@@ -223,11 +223,12 @@ var (
 	// result, found|not_found (§11.2).
 	PublicTenantResolve *prometheus.CounterVec
 
-	// CatalogCacheInvalidated counts DepartmentCatalogChanged and
-	// PlanCatalogChanged events that successfully cleared their respective
-	// catalog cache keys (om:departments or om:plans, primary + stale) via
-	// the catalog-orgm-q consumer (Gap-12 / CAT-GAP-004 fix). Provides a
-	// Prometheus signal for the cache-propagation path.
+	// CatalogCacheInvalidated counts successful catalog cache evictions by
+	// catalog-orgm-q consumers: DepartmentCatalogChanged (om:departments),
+	// PlanCatalogChanged (om:plans + per-plan generation), and
+	// RoleCatalogChanged (om:roles:{tenant_id} — ADR-0009 Option C).
+	// All three share this counter; the consumer logs carry the catalog type
+	// for per-type attribution.
 	CatalogCacheInvalidated prometheus.Counter
 
 	// CacheInvalidationFailed counts failed Valkey DELs by key family
@@ -448,8 +449,9 @@ type Recorder struct{}
 // IncRealmSyncFailed satisfies jobs.Metrics.
 func (Recorder) IncRealmSyncFailed(stage string) { IncRealmSyncFailed(stage) }
 
-// IncCatalogCacheInvalidated records one successful om:departments cache
-// clear by the catalog-orgm-q consumer. Nil-safe.
+// IncCatalogCacheInvalidated records one successful catalog cache eviction
+// by the catalog-orgm-q consumer (departments, plans, or roles — ADR-0009).
+// Nil-safe.
 func IncCatalogCacheInvalidated() {
 	if CatalogCacheInvalidated != nil {
 		CatalogCacheInvalidated.Inc()
@@ -806,7 +808,7 @@ func registerServiceMetrics() {
 		"result"))
 	CatalogCacheInvalidated = must(gincommon.NewCounter(nil,
 		"iam_org_membership_catalog_cache_invalidated_total",
-		"Catalog cache invalidations via catalog-orgm-q: DepartmentCatalogChanged (om:departments) and PlanCatalogChanged (om:plans) events that successfully cleared their primary+stale cache keys (Gap-12/CAT-GAP-004)."))
+		"Catalog cache invalidations via catalog-orgm-q: DepartmentCatalogChanged (om:departments), PlanCatalogChanged (om:plans), and RoleCatalogChanged (om:roles:{tenant_id} — ADR-0009) events that successfully cleared their primary+stale cache keys."))
 	CacheInvalidationFailed = must(gincommon.NewCounterVec(nil,
 		"iam_org_membership_cache_invalidation_failed_total",
 		"Valkey cache invalidations (DEL) that failed, by key_type. Never retried: each increment is an entry that may be served stale until its TTL (CACHE-2/CACHE-9).",

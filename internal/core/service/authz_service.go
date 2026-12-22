@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/google/uuid"
@@ -28,10 +29,18 @@ type AuthZService struct {
 	depts port.DepartmentCatalogReader
 	roles port.RoleCatalogReader
 	cache port.Cache
+	log   port.SlogStyleLogger // optional — see WithLogger
 }
 
 func NewAuthZService(repo port.AuthZRepository, plans port.PlanCatalogReader, depts port.DepartmentCatalogReader, cache port.Cache) *AuthZService {
 	return &AuthZService{repo: repo, plans: plans, depts: depts, cache: cache}
+}
+
+// WithLogger injects the shared gincommon Zap logger so catalog-outage
+// warnings on the I-8 hot path flow through the same sink (optional, no-op when nil).
+func (s *AuthZService) WithLogger(log port.Logger) *AuthZService {
+	s.log = port.NewSlogStyleLogger(log)
+	return s
 }
 
 // WithRoles injects the RoleCatalogReader so I-8 can resolve role names and
@@ -143,6 +152,14 @@ func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUI
 			for _, cr := range catalogRoles {
 				roleMap[cr.ID] = cr
 			}
+		} else {
+			// Catalog outage on the I-8 hot path: roles will have empty names.
+			// AuthZ Enrichment still gets role UUIDs; name resolution degrades.
+			// Record via platform-gincommon metrics; the stale path was already
+			// attempted by CatalogService.Roles before returning the error.
+			metrics.IncDependencyError("catalog", "roles", metrics.DependencyReasonFallbackServed)
+			s.log.WarnContext(ctx, "authz: Catalog unavailable for role name resolution — I-8 roles will have empty names",
+				"tenant_id", tenantID, "error", rErr.Error())
 		}
 	}
 	// Build TenantRoleView slice, member first (TR-7).

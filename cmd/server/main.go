@@ -666,7 +666,8 @@ func main() {
 	inviteMaxPerActorPerHour := envInt("INVITE_MAX_PER_ACTOR_PER_HOUR", 10) // SECURITY-5
 
 	authzSvc := service.NewAuthZService(authzRepo, catalogReader, catalogReader, cache).
-		WithRoles(catalogReader)
+		WithRoles(catalogReader).
+		WithLogger(log)
 	provisioningSvc := service.NewProvisioningService(tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo, deptRoleLabelRepo, tenantDeptRepo, catalogReader, catalogReader, txRunner, cache, rpClient).WithLogger(log).
 		WithSharedTrialRealm(sharedTrialRealm).
 		WithParkedEvents(parkedEvents, membershipConsumer).
@@ -693,7 +694,7 @@ func main() {
 		WithMaxInvitesPerActorPerHour(inviteMaxPerActorPerHour).
 		WithTokenServiceClient(tokenServiceClient).
 		WithCatalog(catalogReader)
-	operatorSvc := service.NewOperatorService(tenantRepo, tenantRoleRepo, membershipRepo, cache, txRunner).WithCatalog(catalogReader)
+	operatorSvc := service.NewOperatorService(tenantRepo, tenantRoleRepo, membershipRepo, cache, txRunner).WithCatalog(catalogReader).WithLogger(log)
 	subscriptionLapseSvc := service.NewSubscriptionLapseService(sysTenantRepo, subscriptionGraceDays)
 	// PUB-1 (LLD §5.4/§8.11): sysTenantRepo, NOT tenantRepo — the route is
 	// anonymous and never binds an app.tenant_id GUC, so the RLS-scoped app
@@ -719,7 +720,7 @@ func main() {
 	tenantRosterH := httpadapter.NewTenantRosterHandler(service.NewTenantRosterService(membershipRepo, tenantRepo, cache))
 	publicH := httpadapter.NewPublicHandler(tenantResolutionSvc)
 	meH := httpadapter.NewMeHandler(service.NewSessionContextService(authzSvc, tenantSvc).WithSubscriptionGraceDays(subscriptionGraceDays))
-	ownerContactSvc := service.NewTenantOwnerContactService(tenantRoleRepo, tenantRepo).WithCatalog(catalogReader)
+	ownerContactSvc := service.NewTenantOwnerContactService(tenantRoleRepo, tenantRepo).WithCatalog(catalogReader).WithLogger(log)
 	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, subscriptionLapseSvc, deptMemSvc, deptSvc, ownerContactSvc)
 
 	// ── Router — all routing/middleware wiring lives in the inbound HTTP

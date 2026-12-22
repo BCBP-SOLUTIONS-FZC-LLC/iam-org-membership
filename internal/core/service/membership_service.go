@@ -195,24 +195,28 @@ type RoleMemberEntry struct {
 }
 
 // ListRoleMembers returns all users holding roleID in the tenant (new I-21 §5).
-// Role name is resolved from the om:roles cache; falls back to empty string on
-// Catalog outage (the UUID is always present and authoritative for callers).
+// Role name is resolved from the om:roles cache; falls back to tr.RoleName on
+// Catalog outage (UUID is always present and authoritative for callers).
 func (s *MembershipService) ListRoleMembers(ctx context.Context, tenantID, roleID uuid.UUID) ([]RoleMemberEntry, error) {
 	rows, err := s.roles.ListByRoleID(ctx, tenantID, roleID)
 	if err != nil {
 		return nil, err
 	}
-	roleName := ""
+	resolvedName := ""
 	if s.catalog != nil {
 		if cr, cerr := s.catalog.RoleByID(ctx, tenantID, roleID); cerr == nil && cr != nil {
-			roleName = cr.Name
+			resolvedName = cr.Name
+		} else if cerr != nil {
+			s.logger.WarnContext(ctx,
+				"membership: Catalog unavailable for role name resolution in ListRoleMembers — using DB row name",
+				"tenant_id", tenantID, "role_id", roleID, "error", cerr.Error())
 		}
 	}
 	out := make([]RoleMemberEntry, len(rows))
 	for i, r := range rows {
-		name := r.RoleName
+		name := r.RoleName // prefer name stored on the grant row
 		if name == "" {
-			name = roleName
+			name = resolvedName // fall back to catalog lookup
 		}
 		out[i] = RoleMemberEntry{UserID: r.UserID, RoleID: r.RoleID, RoleName: name, GrantedAt: r.CreatedAt}
 	}

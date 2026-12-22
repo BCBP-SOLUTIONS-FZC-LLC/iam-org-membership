@@ -16,6 +16,7 @@ type TenantOwnerContactService struct {
 	roles   port.TenantRoleRepository
 	tenants port.TenantRepository
 	catalog port.RoleCatalogReader // ADR-0009: needed to look up tenant_owner UUID
+	log     port.SlogStyleLogger
 }
 
 func NewTenantOwnerContactService(roles port.TenantRoleRepository, tenants port.TenantRepository) *TenantOwnerContactService {
@@ -24,6 +25,12 @@ func NewTenantOwnerContactService(roles port.TenantRoleRepository, tenants port.
 
 func (s *TenantOwnerContactService) WithCatalog(c port.RoleCatalogReader) *TenantOwnerContactService {
 	s.catalog = c
+	return s
+}
+
+// WithLogger injects the shared gincommon Zap logger (optional, no-op when nil).
+func (s *TenantOwnerContactService) WithLogger(log port.Logger) *TenantOwnerContactService {
+	s.log = port.NewSlogStyleLogger(log)
 	return s
 }
 
@@ -40,6 +47,8 @@ func (s *TenantOwnerContactService) OwnerUserIDs(ctx context.Context, tenantID u
 		}
 	}
 	if ownerRoleID == uuid.Nil {
+		s.log.WarnContext(ctx, "tenant_owner_contact: tenant_owner role UUID unavailable — returning ErrCatalogUnavailable",
+			"tenant_id", tenantID)
 		return nil, domain.NewError(domain.ErrCatalogUnavailable,
 			"cannot list owner contact: tenant_owner role UUID unavailable from Catalog (CAT-I3 unreachable)")
 	}

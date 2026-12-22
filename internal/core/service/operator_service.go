@@ -31,6 +31,7 @@ type OperatorService struct {
 	cache    port.Cache
 	txRunner port.TxRunner
 	catalog  port.RoleCatalogReader // ADR-0009 — optional (fail if nil on ReassignOwner)
+	log      port.SlogStyleLogger   // optional — see WithLogger
 }
 
 func NewOperatorService(
@@ -44,6 +45,12 @@ func NewOperatorService(
 	}
 }
 
+// WithLogger injects the shared gincommon Zap logger (optional, no-op when nil).
+func (s *OperatorService) WithLogger(log port.Logger) *OperatorService {
+	s.log = port.NewSlogStyleLogger(log)
+	return s
+}
+
 // WithCatalog injects the RoleCatalogReader so ReassignOwner can resolve
 // the tenant_owner role UUID (ADR-0009). Without it, ReassignOwner returns
 // ErrCatalogUnavailable rather than storing uuid.Nil as the role_id.
@@ -54,10 +61,14 @@ func (s *OperatorService) WithCatalog(c port.RoleCatalogReader) *OperatorService
 
 func (s *OperatorService) ownerRoleID(ctx context.Context, tenantID uuid.UUID) uuid.UUID {
 	if s.catalog == nil {
+		s.log.WarnContext(ctx, "operator: RoleCatalogReader not configured — tenant_owner role UUID cannot be resolved; ReassignOwner will fail",
+			"tenant_id", tenantID)
 		return uuid.Nil
 	}
 	r, err := s.catalog.FindRoleByName(ctx, tenantID, domain.RoleTenantOwner)
 	if err != nil || r == nil {
+		s.log.WarnContext(ctx, "operator: catalog unavailable — tenant_owner role UUID cannot be resolved; ReassignOwner will return ErrCatalogUnavailable",
+			"tenant_id", tenantID, "error_or_nil", err)
 		return uuid.Nil
 	}
 	return r.ID
