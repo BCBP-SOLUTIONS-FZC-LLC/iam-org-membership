@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP Dependency-Check suppressions for iam-org-membership.
+  Rules mirror platform-gincommon and commercial-billing.
+
+  The only place a finding may be suppressed. Every entry requires:
+    - a <notes> element with: reason, owner, and an expiry date in the
+      <notes> body (entries without an expiry are refused in review)
+    - a <until> attribute on the outer <suppress> element
+
+  The Go analyzer scans `go list -m all` (the full module graph, not just
+  compiled packages). CVEs are listed one per <suppress> so a new CVE on
+  the same module still fails the scan.
+
+  Add suppressions here when OWASP Dependency-Check flags a module as CVSS >= 7
+  that is confirmed as a false positive (via govulncheck and OSV cross-check)
+  or is only in the tool/test graph (not compiled into the production binary).
+
+  First full scan must be run in CI before this file is populated.
+  Track scan results in: target/dependency-check-report.html
+-->
+<suppressions
+  xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+
+  <!--
+    No suppressions yet. The first CI scan will produce a report at
+    target/dependency-check-report.html. For each finding at CVSS >= 7:
+      1. Cross-check with govulncheck (make vuln-check) and OSV (osv.dev)
+      2. If confirmed false positive: add a <suppress> entry with:
+           - <notes>: reason + owner + expiry
+           - <until>: expiry date (YYYY-MM-DD, max 90 days for CVEs, 1 year for FPs)
+      3. If confirmed true positive: update the affected dependency.
+  -->
+
+</suppressions>

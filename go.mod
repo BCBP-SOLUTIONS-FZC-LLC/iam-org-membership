@@ -1,12 +1,14 @@
 module github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership
 
-go 1.26.12
+go 1.26.10
+
+toolchain go1.27.5
 
 require (
-	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit v0.1.2
-	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2 v2.4.0
-	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2 v2.9.0
-	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2 v2.2.0
+	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit v0.1.3
+	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2 v2.6.0
+	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2 v2.12.0
+	github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2 v2.2.1
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2

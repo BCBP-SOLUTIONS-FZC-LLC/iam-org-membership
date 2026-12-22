@@ -2,11 +2,12 @@
 #
 # Parallel flow:
 #
-#   validate-test ──────┐
-#   build-image ────────┤──► trivy ──────┐
-#                       │   smoke ───────┤──► pr-summary (PR events only)
-#                       └────────────────┤──► push       (pushes to main only, needs quality too)
-#   validate-quality ───────────────────┘
+#   validate-test ──────────┐
+#   build-image ────────────┤──► trivy ──────┐
+#                           │   smoke ───────┤──► pr-summary (PR events only)
+#                           └────────────────┤──► push       (pushes to main only, needs quality too)
+#   validate-quality ───────────────────────┘
+#   validate-dependencies ──────────────────┘ (OWASP Dependency-Check, parallel with the rest)
 #
 # build-image lints the Dockerfile (Hadolint + .dockerignore check) as its
 # first steps, before the expensive build — a lint failure never starts the
@@ -55,6 +56,14 @@ jobs:
   validate-quality:
     name: Validate / Quality
     uses: ./.github/workflows/validate-quality.yml
+    secrets: inherit
+
+  # ── runs in parallel with validate-test, validate-quality, and build-image ─
+  # OWASP Dependency-Check (second opinion after govulncheck and Trivy).
+  # Blocks on CVSS >= 7.0. Requires NVD_API_KEY secret.
+  validate-dependencies:
+    name: Validate / Dependencies
+    uses: ./.github/workflows/validate-dependencies.yml
     secrets: inherit
 
   # ── runs in parallel with validate-test + validate-quality ───────────────
