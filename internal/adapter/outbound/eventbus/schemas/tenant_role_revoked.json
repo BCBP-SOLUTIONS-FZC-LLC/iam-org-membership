@@ -1,14 +1,14 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "TenantRoleRevokedPayload",
   "type": "object",
+  "additionalProperties": true,
   "required": [
     "user_id",
     "tenant_id",
-    "role_code",
+    "role_id",
+    "role_name",
     "actor_id"
   ],
-  "additionalProperties": true,
   "properties": {
     "user_id": {
       "type": "string",
@@ -18,17 +18,19 @@
       "type": "string",
       "format": "uuid"
     },
-    "role_code": {
+    "role_id": {
       "type": "string",
-      "enum": [
-        "tenant_owner",
-        "tenant_admin",
-        "tender_admin"
-      ]
+      "format": "uuid",
+      "description": "Catalog role UUID (ADR-0009 Option C). Replaces role_code."
+    },
+    "role_name": {
+      "type": "string",
+      "description": "Role name resolved from the Catalog at event-emit time (e.g. tenant_owner, director)."
     },
     "actor_id": {
       "type": "string",
       "format": "uuid"
     }
-  }
+  },
+  "title": "TenantRoleRevokedPayload"
 }

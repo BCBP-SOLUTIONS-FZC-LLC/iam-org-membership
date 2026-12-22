@@ -1205,6 +1205,67 @@ const docTemplate = `{
                 ]
             }
         },
+        "/internal/tenants/{id}/roles/{role_id}/members": {
+            "get": {
+                "description": "Returns tenant_roles rows for role_id with role_name. iam-system only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List members holding a specific role (ADR-0009)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Role UUID",
+                        "name": "role_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.MembersByRoleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/http.ProblemResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "UserID": []
+                    },
+                    {
+                        "TenantID": []
+                    },
+                    {
+                        "TenantRoles": []
+                    }
+                ]
+            }
+        },
         "/internal/tenants/{id}/seat-usage": {
             "get": {
                 "description": "Same projection as P-27 but service-to-service (Billing pre-checks before charging for a new seat). Accepts iam-system and commercial-system (CD-19). Notification no longer reads it: its router takes slug, display_name, logo_key, status, plan and residency_mode from I-17 (CD-54), as notification-system.",
@@ -4270,6 +4331,17 @@ const docTemplate = `{
                 }
             }
         },
+        "http.MembersByRoleResponse": {
+            "type": "object",
+            "properties": {
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.RoleMemberEntry"
+                    }
+                }
+            }
+        },
         "http.MembershipListResponse": {
             "type": "object",
             "properties": {
@@ -4966,6 +5038,23 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/service.PlanChangeBlocker"
                     }
+                }
+            }
+        },
+        "service.RoleMemberEntry": {
+            "type": "object",
+            "properties": {
+                "granted_at": {
+                    "type": "string"
+                },
+                "role_id": {
+                    "type": "string"
+                },
+                "role_name": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
                 }
             }
         }

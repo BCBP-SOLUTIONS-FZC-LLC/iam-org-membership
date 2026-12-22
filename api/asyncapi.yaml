@@ -2190,7 +2190,7 @@ components:
       summary: |
         Emitted when a tenant-level role grant is removed. Under the multi-role
         model (§16 A14) a user may hold multiple tenant roles; a revoke event
-        is emitted for each specific role_code revoked.
+        is emitted for each specific role_id revoked (ADR-0009 Option C).
       x-lifecycle:
         status: active
       x-owner:
@@ -3625,7 +3625,8 @@ components:
       required:
         - user_id
         - tenant_id
-        - role_code
+        - role_id
+        - role_name
         - actor_id
       properties:
         user_id:
@@ -3634,12 +3635,18 @@ components:
         tenant_id:
           type: string
           format: uuid
-        role_code:
+        role_id:
           type: string
-          enum: [tenant_owner, tenant_admin, tender_admin]
-          description: |
-            Tenant-level role granted. "member" is derived at read time and
-            never persisted (§16 A29 / TR-7); no event is emitted for it.
+          format: uuid
+          description: >
+            Catalog role UUID (ADR-0009 Option C). Replaces role_code.
+            "member" is derived at read time and never persisted (§16 A29 / TR-7);
+            no event is emitted for it.
+        role_name:
+          type: string
+          description: >
+            Role name resolved from the Catalog at event-emit time
+            (e.g. tenant_owner, director, managing_director).
         actor_id:
           type: string
           format: uuid
@@ -3650,7 +3657,8 @@ components:
       required:
         - user_id
         - tenant_id
-        - role_code
+        - role_id
+        - role_name
         - actor_id
       properties:
         user_id:
@@ -3659,9 +3667,13 @@ components:
         tenant_id:
           type: string
           format: uuid
-        role_code:
+        role_id:
           type: string
-          enum: [tenant_owner, tenant_admin, tender_admin]
+          format: uuid
+          description: Catalog role UUID (ADR-0009 Option C). Replaces role_code.
+        role_name:
+          type: string
+          description: Role name resolved from the Catalog at event-emit time.
         actor_id:
           type: string
           format: uuid
