@@ -124,7 +124,14 @@ func TestInviteAcceptFlow_LandsRolesAndDepts(t *testing.T) {
 	// 4) I-8 must now reflect: tender_admin + Engineering/reviewer + derived member.
 	proj, err := fx.AuthZ.GetMembership(acceptCtx, tenantID, user1ID)
 	require.NoError(t, err)
-	assert.True(t, func() bool { for _, r := range proj.Roles { if r.RoleName == domain.RoleTenderAdmin { return true } }; return false }(), "tender_admin must be in I-8 roles")
+	assert.True(t, func() bool {
+		for _, r := range proj.Roles {
+			if r.RoleName == domain.RoleTenderAdmin {
+				return true
+			}
+		}
+		return false
+	}(), "tender_admin must be in I-8 roles")
 	assert.Contains(t, proj.Roles, domain.RoleMember)
 	require.Len(t, proj.Departments, 1)
 	assert.Equal(t, engineeringID, proj.Departments[0].DepartmentID)
@@ -204,7 +211,14 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 	proj, err := fx.AuthZ.GetMembership(tctx, tenantID, ownerID)
 	require.NoError(t, err)
 	assert.Contains(t, proj.Roles, domain.RoleTenantOwner)
-	assert.True(t, func() bool { for _, r := range proj.Roles { if r.RoleName == domain.RoleTenderAdmin { return true } }; return false }(), "tender_admin must be in I-8 roles")
+	assert.True(t, func() bool {
+		for _, r := range proj.Roles {
+			if r.RoleName == domain.RoleTenderAdmin {
+				return true
+			}
+		}
+		return false
+	}(), "tender_admin must be in I-8 roles")
 
 	// Reconcile back to owner-only (revoke tender_admin).
 	granted2, revoked2, err := fx.Membership.ReconcileRoles(tctx, tenantID, ownerID,
@@ -217,8 +231,22 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 	// I-8: tender_admin gone, owner + derived member remain.
 	proj2, err := fx.AuthZ.GetMembership(tctx, tenantID, ownerID)
 	require.NoError(t, err)
-	assert.True(t, func() bool { for _, r := range proj2.Roles { if r.RoleName == domain.RoleTenderAdmin { return true } }; return false }() == false, "revoked tender_admin must disappear from I-8")
-	assert.True(t, func() bool { for _, r := range proj2.Roles { if r.RoleName == domain.RoleTenantOwner { return true } }; return false }(), "tenant_owner must remain in I-8")
+	assert.True(t, func() bool {
+		for _, r := range proj2.Roles {
+			if r.RoleName == domain.RoleTenderAdmin {
+				return true
+			}
+		}
+		return false
+	}() == false, "revoked tender_admin must disappear from I-8")
+	assert.True(t, func() bool {
+		for _, r := range proj2.Roles {
+			if r.RoleName == domain.RoleTenantOwner {
+				return true
+			}
+		}
+		return false
+	}(), "tenant_owner must remain in I-8")
 }
 
 // roleCodes projects a []TenantRole slice down to its RoleCode values

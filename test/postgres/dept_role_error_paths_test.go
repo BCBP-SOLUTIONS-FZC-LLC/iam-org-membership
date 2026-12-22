@@ -403,8 +403,8 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleID: uuid.Nil, RoleName: domain.RoleTenantAdmin,
-			GrantedBy:          grantedBy,
+			RoleID:             uuid.Nil, RoleName: domain.RoleTenantAdmin,
+			GrantedBy: grantedBy,
 		}
 
 		first, err := repo.Grant(tctx, tr)
@@ -416,8 +416,8 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleID: uuid.Nil, RoleName: domain.RoleTenantAdmin,
-			GrantedBy:          grantedBy,
+			RoleID:             uuid.Nil, RoleName: domain.RoleTenantAdmin,
+			GrantedBy: grantedBy,
 		}
 		second, err := repo.Grant(tctx, tr2)
 		require.NoError(t, err)
@@ -438,8 +438,8 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             uuid.New(),
 			TenantMembershipID: uuid.New(),
-			RoleID: uuid.Nil, RoleName: domain.RoleTenantAdmin,
-			GrantedBy:          uuid.New(),
+			RoleID:             uuid.Nil, RoleName: domain.RoleTenantAdmin,
+			GrantedBy: uuid.New(),
 		}
 		_, err := repo.Grant(cancelCtx, tr)
 		assert.Error(t, err, "cancelled context must return an error from Grant")
