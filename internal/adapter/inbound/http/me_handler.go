@@ -65,7 +65,7 @@ func (h *MeHandler) SessionContext(c *gin.Context) {
 func SessionContextToResponse(sc *service.SessionContext) SessionContextResponse {
 	roles := make([]string, len(sc.Roles))
 	for i, r := range sc.Roles {
-		roles[i] = string(r)
+		roles[i] = r.RoleName
 	}
 	depts := make([]SessionContextDepartment, len(sc.Departments))
 	for i, d := range sc.Departments {

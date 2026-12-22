@@ -196,17 +196,19 @@ func (r *ssRoleRepoDM) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID
 	return nil, nil
 }
 
-func (r *ssRoleRepoDM) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *ssRoleRepoDM) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ssRoleRepoDM) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (r *ssRoleRepoDM) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *ssRoleRepoDM) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
+}
+func (r *ssRoleRepoDM) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (r *ssRoleRepoDM) Grant(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ssRoleRepoDM) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *ssRoleRepoDM) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *ssRoleRepoDM) SoftDeleteAllForUser(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.TenantRole, error) {

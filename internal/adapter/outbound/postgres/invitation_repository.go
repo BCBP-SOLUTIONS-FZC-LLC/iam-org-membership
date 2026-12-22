@@ -39,9 +39,10 @@ func scanInvitation(row pgx.Row) (*domain.PendingInvitation, error) {
 		return nil, err
 	}
 	inv.Status = domain.InvitationStatus(status)
-	inv.InitialTenantRoles = make([]domain.TenantRoleCode, len(rolesArr))
+	inv.InitialTenantRoles = make([]uuid.UUID, len(rolesArr))
 	for i, r := range rolesArr {
-		inv.InitialTenantRoles[i] = domain.TenantRoleCode(r)
+		id, _ := uuid.Parse(r)
+		inv.InitialTenantRoles[i] = id
 	}
 	if len(deptMappingsJSON) > 0 && string(deptMappingsJSON) != "null" {
 		if err := json.Unmarshal(deptMappingsJSON, &inv.InitialDeptMappings); err != nil {
@@ -178,7 +179,7 @@ func (r *InvitationRepository) Insert(ctx context.Context, inv *domain.PendingIn
 	}
 	rolesArr := make([]string, len(inv.InitialTenantRoles))
 	for i, r := range inv.InitialTenantRoles {
-		rolesArr[i] = string(r)
+		rolesArr[i] = r.String()
 	}
 	deptMappingsJSON, err := json.Marshal(inv.InitialDeptMappings)
 	if err != nil {
@@ -194,7 +195,7 @@ func (r *InvitationRepository) Insert(ctx context.Context, inv *domain.PendingIn
 			INSERT INTO pending_invitations (id, tenant_id, email, full_name,
 				initial_tenant_roles, initial_dept_mappings,
 				invited_by, keycloak_user_id, status, expires_at, kc_cleanup_pending)
-			VALUES ($1, $2, $3, $4, $5::tenant_role[], $6::jsonb, $7, $8, $9, $10, false)
+			VALUES ($1, $2, $3, $4, $5::uuid[], $6::jsonb, $7, $8, $9, $10, false)
 			RETURNING `+inviteCols,
 			inv.ID, inv.TenantID, inv.Email, inv.FullName,
 			rolesArr, string(deptMappingsJSON),

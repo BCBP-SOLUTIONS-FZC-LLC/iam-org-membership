@@ -44,19 +44,19 @@ func (f *fakeRoleRepo) ListByUsers(ctx context.Context, tenantID uuid.UUID, user
 	return out, nil
 }
 
-func (f *fakeRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (f *fakeRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *fakeRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) {
+func (f *fakeRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
 	return 0, nil
 }
-func (f *fakeRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return f.CountActiveOwners(ctx, tenantID)
+func (f *fakeRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (f *fakeRoleRepo) Grant(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *fakeRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (f *fakeRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (f *fakeRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -196,11 +196,12 @@ func TestMembership_List_HydratesTenantRolesWithDerivedMember(t *testing.T) {
 			return page, nil
 		},
 	}
+	tenantAdminRoleID := uuid.New()
 	r := &fakeRoleRepo{
 		listByUserFn: func(_ context.Context, _, uid uuid.UUID) ([]domain.TenantRole, error) {
 			// userA is a tenant_admin; userB has no elevated role.
 			if uid == userA {
-				return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+				return []domain.TenantRole{{RoleID: tenantAdminRoleID, RoleName: domain.RoleTenantAdmin}}, nil
 			}
 			return nil, nil
 		},
@@ -214,7 +215,10 @@ func TestMembership_List_HydratesTenantRolesWithDerivedMember(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Items, 2)
 	// Every user gets the derived 'member' role prepended (TR-7).
-	assert.Equal(t, []domain.TenantRoleCode{domain.RoleMember, domain.RoleTenantAdmin}, got.Items[0].TenantRoles)
+	// TenantRoles now contains UUID strings (ADR-0009).
+	require.Len(t, got.Items[0].TenantRoles, 2)
+	assert.Equal(t, domain.RoleMember, got.Items[0].TenantRoles[0])
+	assert.Equal(t, tenantAdminRoleID.String(), got.Items[0].TenantRoles[1])
 	assert.Equal(t, []domain.TenantRoleCode{domain.RoleMember}, got.Items[1].TenantRoles)
 }
 
@@ -268,9 +272,10 @@ func TestMembership_Get_ComposesRolesAndDeptMemberships(t *testing.T) {
 			return &domain.TenantMembership{ID: uuid.New(), TenantID: tt, UserID: uu, Status: domain.MembershipActive}, nil
 		},
 	}
+	tenderAdminRoleID := uuid.New()
 	r := &fakeRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleID: tenderAdminRoleID, RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	dm := &fakeDeptMemListByUser{
@@ -285,7 +290,10 @@ func TestMembership_Get_ComposesRolesAndDeptMemberships(t *testing.T) {
 
 	got, err := svc.Get(context.Background(), tenantID, userID)
 	require.NoError(t, err)
-	assert.Equal(t, []domain.TenantRoleCode{domain.RoleMember, domain.RoleTenderAdmin}, got.TenantRoles)
+	// TenantRoles now contains UUID strings (ADR-0009).
+	require.Len(t, got.TenantRoles, 2)
+	assert.Equal(t, domain.RoleMember, got.TenantRoles[0])
+	assert.Equal(t, tenderAdminRoleID.String(), got.TenantRoles[1])
 	require.Len(t, got.Departments, 2)
 	assert.Equal(t, deptA, got.Departments[0].DepartmentID)
 	assert.Equal(t, domain.DeptApprover, got.Departments[0].RoleLevel)

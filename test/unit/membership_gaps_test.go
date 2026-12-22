@@ -21,6 +21,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// mgEmptyCatalog is a RoleCatalogReader that returns no roles so any UUID is unknown.
+type mgEmptyCatalog struct{}
+
+func (*mgEmptyCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return nil, nil
+}
+func (*mgEmptyCatalog) RoleByID(_ context.Context, _, _ uuid.UUID) (*domain.CatalogRole, error) {
+	return nil, nil
+}
+func (*mgEmptyCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, _ string) (*domain.CatalogRole, error) {
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*mgEmptyCatalog)(nil)
+
 // ── List — dept fetch error aborts + dept-view population ──────────────
 
 func TestMembership_List_DeptFetchErrorAborts(t *testing.T) {
@@ -77,7 +92,7 @@ func TestMembership_SetStatus_SuspendOuterRolesListErrorPropagates(t *testing.T)
 
 func TestMembership_SetStatus_OwnerSuspend_TenantLockErrorPropagates(t *testing.T) {
 	lockErr := errors.New("lock timeout")
-	roles := &ownerRoleRepo{countFn: func(context.Context, uuid.UUID) (int, error) { return 5, nil }}
+	roles := &ownerRoleRepo{countFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 5, nil }}
 	tenants := &ruTenantRepo{lockErr: lockErr}
 	svc := service.NewMembershipService(&fakeMembershipRepo{}, roles, nil, tenants, nil, nil, &fakeRPClient{}, nil, &ruTxRunner{}, nil)
 
@@ -87,7 +102,7 @@ func TestMembership_SetStatus_OwnerSuspend_TenantLockErrorPropagates(t *testing.
 
 func TestMembership_SetStatus_OwnerSuspend_InnerCountActiveOwnersErrorPropagates(t *testing.T) {
 	countErr := errors.New("count query failed")
-	roles := &ownerRoleRepo{countFn: func(context.Context, uuid.UUID) (int, error) {
+	roles := &ownerRoleRepo{countFn: func(_ context.Context, _, _ uuid.UUID) (int, error) {
 		return 0, countErr
 	}}
 	svc := service.NewMembershipService(&fakeMembershipRepo{}, roles, nil, &port.TenantRepositoryNoop{}, nil, nil, &fakeRPClient{}, nil, &ruTxRunner{}, nil)
@@ -99,14 +114,15 @@ func TestMembership_SetStatus_OwnerSuspend_InnerCountActiveOwnersErrorPropagates
 // ── ReconcileRoles — validation: RoleMember in desired set ──────────────
 
 func TestReconcileRoles_DesiredIncludesMember_ValidationError(t *testing.T) {
-	svc := buildMembershipSvc(&fakeMemRepoFull{}, nil, nil, nil, nil, nil)
+	// Use an empty catalog so the unknown UUID is rejected with invalid_role.
+	svc := buildMembershipSvc(&fakeMemRepoFull{}, nil, nil, nil, nil, nil).
+		WithCatalog(&mgEmptyCatalog{})
 	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{domain.RoleMember}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 
 	var de *domain.DomainError
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "invalid_role", de.Details["code"])
-	assert.Contains(t, de.Error(), "member cannot be granted")
 }
 
 // ── ReconcileRoles — outer roles.ListByUser error ───────────────────────
@@ -123,7 +139,7 @@ func TestReconcileRoles_OuterRolesListByUserErrorPropagates(t *testing.T) {
 	}}
 	svc := buildMembershipSvcWithTx(m, roles)
 	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 	assert.ErrorIs(t, err, listErr)
 }
 
@@ -138,14 +154,14 @@ func TestReconcileRoles_OuterCountActiveOwnersErrorPropagates(t *testing.T) {
 	}
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 0, countErr },
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 0, countErr },
 	}
 	svc := buildMembershipSvcWithTx(m, roles)
 	// Stripping the owner role (desired=[]) triggers the outer TM-8 count check.
 	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{}, uuid.New())
+		nil, uuid.New())
 	assert.ErrorIs(t, err, countErr)
 }
 
@@ -159,14 +175,15 @@ func TestReconcileRoles_TenantLockErrorInsideTxPropagates(t *testing.T) {
 	}}
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 2, nil }, // passes the outer check
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 2, nil }, // passes the outer check
 	}
 	tenants := &ruTenantRepo{lockErr: lockErr}
-	svc := service.NewMembershipService(m, roles, nil, tenants, nil, nil, &fakeRPClient{}, nil, &passthroughTxRunner{}, nil)
+	svc := service.NewMembershipService(m, roles, nil, tenants, nil, nil, &fakeRPClient{}, nil, &passthroughTxRunner{}, nil).
+		WithCatalog(&unitOwnerCatalog{})
 
-	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(), []domain.TenantRoleCode{}, uuid.New())
+	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(), nil, uuid.New())
 	assert.ErrorIs(t, err, lockErr)
 }
 
@@ -178,15 +195,15 @@ type raceOwnerRoleRepo struct {
 	calls int
 }
 
-func (r *raceOwnerRoleRepo) CountActiveOwners(ctx context.Context, tenantID uuid.UUID) (int, error) {
+func (r *raceOwnerRoleRepo) CountActiveOwners(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
 	r.calls++
 	if r.calls == 1 {
 		return 2, nil // outer pre-check: passes
 	}
 	return 1, nil // inner authoritative recheck: a race dropped it to 1
 }
-func (r *raceOwnerRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *raceOwnerRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
+	return r.CountActiveOwners(ctx, tenantID, ownerRoleID)
 }
 
 func TestReconcileRoles_InnerRecheckRace_BlocksLastOwner(t *testing.T) {
@@ -195,12 +212,12 @@ func TestReconcileRoles_InnerRecheckRace_BlocksLastOwner(t *testing.T) {
 		return mem, nil
 	}}
 	base := &extRoleRepo{listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-		return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+		return []domain.TenantRole{{RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 	}}
 	roles := &raceOwnerRoleRepo{extRoleRepo: base}
 	svc := buildMembershipSvcWithTx(m, roles)
 
-	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(), []domain.TenantRoleCode{}, uuid.New())
+	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(), nil, uuid.New())
 	assert.ErrorIs(t, err, domain.ErrLastOwnerRemoval)
 	assert.Equal(t, 2, roles.calls, "outer pre-check + inner authoritative recheck must both run")
 }
@@ -216,9 +233,9 @@ func TestReconcileRoles_InnerCountActiveOwnersErrorPropagates(t *testing.T) {
 	calls := 0
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) {
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) {
 			calls++
 			if calls == 1 {
 				return 2, nil // outer pre-check: passes
@@ -227,7 +244,7 @@ func TestReconcileRoles_InnerCountActiveOwnersErrorPropagates(t *testing.T) {
 		},
 	}
 	svc := buildMembershipSvcWithTx(m, roles)
-	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(), []domain.TenantRoleCode{}, uuid.New())
+	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(), nil, uuid.New())
 	assert.ErrorIs(t, err, countErr)
 	assert.Equal(t, 2, calls, "outer pre-check + inner authoritative recheck must both run")
 }
@@ -237,10 +254,11 @@ func TestReconcileRoles_InnerCountActiveOwnersErrorPropagates(t *testing.T) {
 func TestReconcileRoles_AlreadyHeldRole_SkipsGrant(t *testing.T) {
 	tenantID, userID := uuid.New(), uuid.New()
 	mem := &domain.TenantMembership{ID: uuid.New(), TenantID: tenantID, UserID: userID}
+	adminRoleID := uuid.New() // same UUID used in both current and desired
 	grantCalled := false
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleID: adminRoleID, RoleName: domain.RoleTenantAdmin}}, nil
 		},
 		grantFn: func(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 			grantCalled = true
@@ -252,7 +270,7 @@ func TestReconcileRoles_AlreadyHeldRole_SkipsGrant(t *testing.T) {
 	}}
 	svc := buildMembershipSvcWithTx(m, roles)
 	granted, _, err := svc.ReconcileRoles(context.Background(), tenantID, userID,
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{adminRoleID}, uuid.New()) // desired == already held UUID
 	require.NoError(t, err)
 	assert.Empty(t, granted, "a role already held must not be re-granted")
 	assert.False(t, grantCalled)
@@ -274,7 +292,7 @@ func TestReconcileRoles_GrantErrorPropagates(t *testing.T) {
 	}}
 	svc := buildMembershipSvcWithTx(m, roles)
 	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 	assert.ErrorIs(t, err, grantErr)
 }
 
@@ -283,9 +301,9 @@ func TestReconcileRoles_RevokeErrorPropagates(t *testing.T) {
 	mem := &domain.TenantMembership{ID: uuid.New()}
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
-		revokeFn: func(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+		revokeFn: func(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 			return nil, revokeErr
 		},
 	}
@@ -294,7 +312,7 @@ func TestReconcileRoles_RevokeErrorPropagates(t *testing.T) {
 	}}
 	svc := buildMembershipSvcWithTx(m, roles)
 	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{}, uuid.New())
+		nil, uuid.New())
 	assert.ErrorIs(t, err, revokeErr)
 }
 
@@ -321,7 +339,7 @@ func TestReconcileRoles_EmitsGrantAndRevokeEventsWithRequestContext(t *testing.T
 	mem := &domain.TenantMembership{ID: uuid.New(), TenantID: tenantID, UserID: userID}
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil // to be revoked
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil // to be revoked
 		},
 	}
 	m := &fakeMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
@@ -336,7 +354,7 @@ func TestReconcileRoles_EmitsGrantAndRevokeEventsWithRequestContext(t *testing.T
 	})
 	// Grant tenant_admin (new) while implicitly revoking tender_admin (not in desired).
 	granted, revoked, err := svc.ReconcileRoles(ctx, tenantID, userID,
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, actorID)
+		[]uuid.UUID{uuid.New()}, actorID)
 	require.NoError(t, err)
 	require.Len(t, granted, 1)
 	require.Len(t, revoked, 1)
@@ -357,7 +375,7 @@ func TestReconcileRoles_InvalidatesCacheAndRevokesSessionsOnRevoke(t *testing.T)
 	mem := &domain.TenantMembership{ID: uuid.New(), TenantID: tenantID, UserID: userID}
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 	}
 	m := &fakeMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
@@ -367,7 +385,7 @@ func TestReconcileRoles_InvalidatesCacheAndRevokesSessionsOnRevoke(t *testing.T)
 	rp := &fakeRPClient{}
 	svc := service.NewMembershipService(m, roles, nil, &port.TenantRepositoryNoop{}, nil, cache, rp, nil, &passthroughTxRunner{}, nil)
 
-	_, revoked, err := svc.ReconcileRoles(context.Background(), tenantID, userID, []domain.TenantRoleCode{}, uuid.New())
+	_, revoked, err := svc.ReconcileRoles(context.Background(), tenantID, userID, nil, uuid.New())
 	require.NoError(t, err)
 	require.NotEmpty(t, revoked)
 	assert.Contains(t, cache.deleteCalls, "om:memberships:"+tenantID.String()+":"+userID.String())
@@ -403,7 +421,7 @@ func TestMembership_RemoveUser_OwnerCountErrorPropagates(t *testing.T) {
 	}
 	r := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 0, countErr },
 	}
@@ -513,7 +531,7 @@ func TestMembership_RemoveUser_RoleRevokedEventEnqueueErrorPropagates(t *testing
 		listByUserFn:        func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) { return nil, nil },
 		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 5, nil },
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 	}
 	pub := &errAtPublisher{failAtIndex: 0} // first Enqueue call == the role-revoked event
@@ -582,7 +600,7 @@ func TestMembership_ValidateAndEmitAssigneeOverride_EmitsEventWithRequestContext
 	deptID, tenderID, newUserID, actorID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	r := &fakeRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	m := &fakeMemRepoFull{

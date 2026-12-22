@@ -135,7 +135,7 @@ func TestContract_I8_SingleQueryResult_WithRolesAndDepts(t *testing.T) {
 	// Roles must still include the derived member + owner grant.
 	found := false
 	for _, r := range proj.Roles {
-		if r == domain.RoleTenantOwner {
+		if r.RoleName == domain.RoleTenantOwner {
 			found = true
 		}
 	}

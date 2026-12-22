@@ -17,17 +17,16 @@ import (
 // uses to inject headers. See LLD §5.4 / §8.3 / §21.
 //
 // Depends only on port.AuthZRepository, never on *pgcommon.Pool directly
-// (that would be a Clean Architecture violation — core/service importing
-// a vendor DB type instead of a port). The four-table join itself lives
-// in internal/adapter/outbound/postgres.AuthZRepository; this service owns
-// the cross-port composition on top of it: TR-7's derived "member" role,
-// department-code enrichment (port.DepartmentCatalogReader), and PLAN-6's
-// effective-feature-flags merge (port.PlanCatalogReader) — none of which
-// belong in a Postgres adapter.
+// (Clean Architecture). The four-table join lives in the postgres adapter;
+// this service adds: TR-7 derived "member" role, department-code enrichment
+// (port.DepartmentCatalogReader), PLAN-6 effective-feature-flags merge
+// (port.PlanCatalogReader), and ADR-0009 role-name resolution
+// (port.RoleCatalogReader).
 type AuthZService struct {
 	repo  port.AuthZRepository
 	plans port.PlanCatalogReader
 	depts port.DepartmentCatalogReader
+	roles port.RoleCatalogReader
 	cache port.Cache
 }
 
@@ -35,35 +34,42 @@ func NewAuthZService(repo port.AuthZRepository, plans port.PlanCatalogReader, de
 	return &AuthZService{repo: repo, plans: plans, depts: depts, cache: cache}
 }
 
-// MembershipProjection is the I-8 response envelope.
+// WithRoles injects the RoleCatalogReader so I-8 can resolve role names and
+// display names from om:roles cache (ADR-0009). Optional — when nil, roles are
+// returned with empty display names (safe degradation on cold Catalog).
+func (s *AuthZService) WithRoles(roles port.RoleCatalogReader) *AuthZService {
+	s.roles = roles
+	return s
+}
+
+// MembershipProjection is the I-8 response envelope (ADR-0009: Roles changed
+// from []TenantRoleCode to []TenantRoleView with role_id + role_name).
 //
 // `subscription_status` is the authoritative name (LLD §16 A53, billing vocabulary).
-// `read_only` is DERIVED at read time from subscription_status so AuthZ
-// Enrichment can rebuild the `x-feature-flags` `read_only` claim on a
-// cold cache-miss without additional round-trips (§16 A53 CACHE-9).
+// `read_only` is DERIVED at read time from subscription_status (§16 A53 CACHE-9).
 type MembershipProjection struct {
-	UserID               uuid.UUID                   `json:"user_id"`
-	TenantID             uuid.UUID                   `json:"tenant_id"`
-	Status               domain.MembershipStatus     `json:"status"`
-	Plan                 domain.TenantPlan           `json:"plan"`
-	SubscriptionStatus   domain.SubscriptionStatus   `json:"subscription_status"`
-	ReadOnly             bool                        `json:"read_only"`
-	Locale               string                      `json:"default_locale"`
-	MFAFreshnessSeconds  int                         `json:"mfa_freshness_seconds"`
-	LocalAccountsEnabled bool                        `json:"local_accounts_enabled"`
-	ResidencyMode        domain.ResidencyMode        `json:"residency_mode"` // CD-37
-	Roles                []domain.TenantRoleCode     `json:"roles"`
-	Departments          []domain.DeptMembershipView `json:"departments"`
-	// FeatureFlags is the effective set (planDefaults(plan) ⊕
-	// tenants.feature_flags, PLAN-6), projected as the sorted list of
-	// currently-enabled flag names — matches LLD §5.4's documented I-8
-	// shape. Corrected: previously an object keyed by flag name
-	// (`effective_feature_flags`), which didn't match the LLD.
+	UserID               uuid.UUID                 `json:"user_id"`
+	TenantID             uuid.UUID                 `json:"tenant_id"`
+	Status               domain.MembershipStatus   `json:"status"`
+	Plan                 domain.TenantPlan         `json:"plan"`
+	SubscriptionStatus   domain.SubscriptionStatus `json:"subscription_status"`
+	ReadOnly             bool                      `json:"read_only"`
+	Locale               string                    `json:"default_locale"`
+	MFAFreshnessSeconds  int                       `json:"mfa_freshness_seconds"`
+	LocalAccountsEnabled bool                      `json:"local_accounts_enabled"`
+	ResidencyMode        domain.ResidencyMode      `json:"residency_mode"` // CD-37
+	Roles                []domain.TenantRoleView   `json:"roles"`
+	// RoleNames provides the flat []string of role names that AuthZ Enrichment
+	// previously read from "roles" (before ADR-0009 changed the shape).
+	// Populated from Roles[].RoleName for backward compatibility until AuthZ
+	// Enrichment is updated to read the new TenantRoleView shape (IAPI-5).
+	RoleNames   []string                    `json:"role_names,omitempty"`
+	Departments []domain.DeptMembershipView `json:"departments"`
+	// FeatureFlags is the effective set (planDefaults(plan) ⊕ tenants.feature_flags,
+	// PLAN-6), projected as the sorted list of enabled flag names.
 	FeatureFlags []string `json:"feature_flags"`
-	// IsAutomationPrincipal is true when the caller is the tenant's
-	// platform-automation service account (AUTH-9, Option A §6.2.3.10).
-	// It has no membership row by design; this synthetic field lets LLM and
-	// Workflow identify it without checking roles/departments (which are empty).
+	// IsAutomationPrincipal is true when the caller is the tenant's platform-automation
+	// service account (AUTH-9, Option A §6.2.3.10).
 	IsAutomationPrincipal bool `json:"is_automation_principal,omitempty"`
 }
 
@@ -104,7 +110,7 @@ func (s *AuthZService) GetMembership(ctx context.Context, tenantID, userID uuid.
 				UserID:                userID,
 				TenantID:              tenantID,
 				IsAutomationPrincipal: true,
-				Roles:                 []domain.TenantRoleCode{},
+				Roles:                 []domain.TenantRoleView{},
 				Departments:           []domain.DeptMembershipView{},
 				FeatureFlags:          []string{},
 			}, nil
@@ -127,11 +133,41 @@ func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUI
 		return nil, nil // 404 → caller (GetMembership) sees ErrMemberNotFound
 	}
 
-	// TR-7: "member" is derived at read time (never persisted in
-	// tenant_roles). LLD §6.2 requires it to be injected first in the
-	// effective role set so the gateway's x-tenant-roles header always
-	// carries it.
-	roles := append([]domain.TenantRoleCode{domain.RoleMember}, row.Roles...)
+	// TR-7: "member" is derived at read time (never persisted in tenant_roles).
+	// ADR-0009: resolve role UUIDs → TenantRoleView objects from om:roles cache.
+	// The "member" platform default is injected first (LLD §6.2). On Catalog
+	// outage the view carries empty display names — still correct for AuthZ.
+	roleMap := map[uuid.UUID]domain.CatalogRole{}
+	if s.roles != nil {
+		if catalogRoles, rErr := s.roles.Roles(ctx, tenantID); rErr == nil {
+			for _, cr := range catalogRoles {
+				roleMap[cr.ID] = cr
+			}
+		}
+	}
+	// Build TenantRoleView slice, member first (TR-7).
+	roles := make([]domain.TenantRoleView, 0, len(row.RoleIDs)+1)
+	var memberView domain.TenantRoleView
+	memberView.RoleName = domain.RoleMember
+	for id, cr := range roleMap {
+		if cr.Name == domain.RoleMember {
+			memberView = domain.TenantRoleView{
+				RoleID: id, RoleName: cr.Name,
+				RoleDisplayName: cr.DisplayName, RequiresMFA: cr.RequiresMFA,
+			}
+			break
+		}
+	}
+	roles = append(roles, memberView)
+	for _, roleID := range row.RoleIDs {
+		view := domain.TenantRoleView{RoleID: roleID}
+		if cr, ok := roleMap[roleID]; ok {
+			view.RoleName = cr.Name
+			view.RoleDisplayName = cr.DisplayName
+			view.RequiresMFA = cr.RequiresMFA
+		}
+		roles = append(roles, view)
+	}
 
 	// Department code lookup (LLD §5.4 I-8 response shape) — a single
 	// om:departments cache read (CatalogService.Departments, 600s TTL),
@@ -186,6 +222,13 @@ func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUI
 	}
 	sort.Strings(enabledFlags)
 
+	// Populate RoleNames from Roles for backward-compatible consumers
+	// (e.g. AuthZ Enrichment prior to ADR-0009 cutover — IAPI-5).
+	roleNames := make([]string, len(roles))
+	for i, rv := range roles {
+		roleNames[i] = rv.RoleName
+	}
+
 	return &MembershipProjection{
 		UserID:               userID,
 		TenantID:             tenantID,
@@ -198,6 +241,7 @@ func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUI
 		LocalAccountsEnabled: row.LocalAccountsEnabled,
 		ResidencyMode:        row.ResidencyMode,
 		Roles:                roles,
+		RoleNames:            roleNames,
 		Departments:          depts,
 		FeatureFlags:         enabledFlags,
 	}, nil

@@ -106,20 +106,22 @@ func (r *ocTenantRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.
 	return nil, nil
 }
 
-func (r *ocTenantRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *ocTenantRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ocTenantRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (r *ocTenantRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *ocTenantRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
+}
+func (r *ocTenantRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (r *ocTenantRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if r.grantFn != nil {
 		return r.grantFn(ctx, tr)
 	}
-	return &domain.TenantRole{ID: uuid.New(), TenantID: tr.TenantID, UserID: tr.UserID, RoleCode: tr.RoleCode}, nil
+	return &domain.TenantRole{ID: uuid.New(), TenantID: tr.TenantID, UserID: tr.UserID, RoleID: tr.RoleID}, nil
 }
-func (r *ocTenantRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *ocTenantRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *ocTenantRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -246,23 +248,23 @@ func TestOperatorService_ReassignOwner_HappyPath_GrantsRoleAndEvictsCache(t *tes
 		},
 	}
 	grantedRole := &domain.TenantRole{
-		ID: uuid.New(), TenantID: tenantID, UserID: newOwnerID, RoleCode: domain.RoleTenantOwner,
+		ID: uuid.New(), TenantID: tenantID, UserID: newOwnerID, RoleName: domain.RoleTenantOwner,
 	}
 	roles := &ocTenantRoleRepo{
 		grantFn: func(_ context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
-			assert.Equal(t, domain.RoleTenantOwner, tr.RoleCode)
+			assert.Equal(t, domain.RoleTenantOwner, tr.RoleName)
 			assert.Equal(t, newOwnerID, tr.UserID)
 			return grantedRole, nil
 		},
 	}
 	cache := &ocCache{}
 
-	svc := service.NewOperatorService(tenants, roles, members, cache, &passthroughTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, members, cache, &passthroughTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 
 	got, err := svc.ReassignOwner(context.Background(), tenantID, newOwnerID, actorID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, domain.RoleTenantOwner, got.RoleCode)
+	assert.Equal(t, domain.RoleTenantOwner, got.RoleName)
 
 	// Cache eviction: om:tenant and om:memberships for the new owner.
 	tenantKey := "om:tenant:" + tenantID.String()
@@ -284,7 +286,7 @@ func TestOperatorService_ReassignOwner_GrantError_PropagatesFromTx(t *testing.T)
 		},
 	}
 
-	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	_, err := svc.ReassignOwner(context.Background(), uuid.New(), uuid.New(), uuid.New())
 
 	require.Error(t, err)
@@ -304,7 +306,7 @@ func TestOperatorService_ReassignOwner_ClearOwnerlessSinceError_Propagates(t *te
 	members := &ocMembershipRepo{}
 	roles := &ocTenantRoleRepo{}
 
-	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	_, err := svc.ReassignOwner(context.Background(), uuid.New(), uuid.New(), uuid.New())
 
 	require.Error(t, err)
@@ -339,8 +341,8 @@ func TestOperatorService_ActiveRoleCodes_WithRoles_ReturnsCodes(t *testing.T) {
 	roles := &ocTenantRoleRepo{
 		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 			return []domain.TenantRole{
-				{RoleCode: domain.RoleTenantOwner},
-				{RoleCode: domain.RoleTenantAdmin},
+				{RoleName: domain.RoleTenantOwner},
+				{RoleName: domain.RoleTenantAdmin},
 			}, nil
 		},
 	}

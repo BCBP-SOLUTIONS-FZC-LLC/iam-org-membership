@@ -665,11 +665,13 @@ func main() {
 	inviteMaxPerHour := envInt("INVITE_MAX_PER_TENANT_PER_HOUR", 200)       // PI-12
 	inviteMaxPerActorPerHour := envInt("INVITE_MAX_PER_ACTOR_PER_HOUR", 10) // SECURITY-5
 
-	authzSvc := service.NewAuthZService(authzRepo, catalogReader, catalogReader, cache)
+	authzSvc := service.NewAuthZService(authzRepo, catalogReader, catalogReader, cache).
+		WithRoles(catalogReader)
 	provisioningSvc := service.NewProvisioningService(tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo, deptRoleLabelRepo, tenantDeptRepo, catalogReader, catalogReader, txRunner, cache, rpClient).WithLogger(log).
 		WithSharedTrialRealm(sharedTrialRealm).
 		WithParkedEvents(parkedEvents, membershipConsumer).
-		WithTrialLedger(pgadapter.NewTrialSignupLedgerRepository(pool))
+		WithTrialLedger(pgadapter.NewTrialSignupLedgerRepository(pool)).
+		WithCatalog(catalogReader)
 	tenantSvc := service.NewTenantService(tenantRepo, cache, rpClient).
 		WithPlanCatalog(catalogReader).
 		WithIDPReader(rpClient).
@@ -677,7 +679,8 @@ func main() {
 		WithSubscriptionGraceDays(subscriptionGraceDays)
 	deptSvc := service.NewDepartmentService(catalogReader, tenantDeptRepo, cache)
 	membershipSvc := service.NewMembershipService(membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo, invitationRepo, cache, rpClient, wfClient, txRunner, log).
-		WithTokenServiceClient(tokenServiceClient)
+		WithTokenServiceClient(tokenServiceClient).
+		WithCatalog(catalogReader)
 	deptMemSvc := service.NewDeptMembershipService(deptMemRepo, membershipRepo, tenantDeptRepo, catalogReader, delegationCheckClient, wfClient, cache, txRunner).
 		WithLogger(log).
 		WithTokenServiceClient(tokenServiceClient)
@@ -688,8 +691,9 @@ func main() {
 		WithReinviteCooldown(time.Duration(reinviteCooldownMin) * time.Minute).
 		WithMaxInvitesPerHour(inviteMaxPerHour).
 		WithMaxInvitesPerActorPerHour(inviteMaxPerActorPerHour).
-		WithTokenServiceClient(tokenServiceClient)
-	operatorSvc := service.NewOperatorService(tenantRepo, tenantRoleRepo, membershipRepo, cache, txRunner)
+		WithTokenServiceClient(tokenServiceClient).
+		WithCatalog(catalogReader)
+	operatorSvc := service.NewOperatorService(tenantRepo, tenantRoleRepo, membershipRepo, cache, txRunner).WithCatalog(catalogReader)
 	subscriptionLapseSvc := service.NewSubscriptionLapseService(sysTenantRepo, subscriptionGraceDays)
 	// PUB-1 (LLD §5.4/§8.11): sysTenantRepo, NOT tenantRepo — the route is
 	// anonymous and never binds an app.tenant_id GUC, so the RLS-scoped app
@@ -715,7 +719,7 @@ func main() {
 	tenantRosterH := httpadapter.NewTenantRosterHandler(service.NewTenantRosterService(membershipRepo, tenantRepo, cache))
 	publicH := httpadapter.NewPublicHandler(tenantResolutionSvc)
 	meH := httpadapter.NewMeHandler(service.NewSessionContextService(authzSvc, tenantSvc).WithSubscriptionGraceDays(subscriptionGraceDays))
-	ownerContactSvc := service.NewTenantOwnerContactService(tenantRoleRepo, tenantRepo)
+	ownerContactSvc := service.NewTenantOwnerContactService(tenantRoleRepo, tenantRepo).WithCatalog(catalogReader)
 	internalH := httpadapter.NewInternalHandler(provisioningSvc, authzSvc, membershipSvc, invitationSvc, groupMappingSvc, tenantSvc, subscriptionLapseSvc, deptMemSvc, deptSvc, ownerContactSvc)
 
 	// ── Router — all routing/middleware wiring lives in the inbound HTTP

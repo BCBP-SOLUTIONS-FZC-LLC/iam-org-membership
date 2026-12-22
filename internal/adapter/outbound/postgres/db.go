@@ -14,6 +14,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -291,4 +292,17 @@ func itoa(n int) string {
 		return "100"
 	}
 	return strconv.Itoa(n)
+}
+
+// uuidStrings renders ids as strings for a `$n::uuid[]` parameter. pgx can
+// encode []string in both extended and simple protocol; it cannot encode
+// []uuid.UUID when the server does not describe the parameter type (simple
+// protocol, PG_BOUNCER_MODE=true). Shared by all repository files in this
+// package that do ANY($n::uuid[]) queries.
+func uuidStrings(ids []uuid.UUID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
+	}
+	return out
 }

@@ -40,6 +40,7 @@ type CatalogService struct {
 var (
 	_ port.DepartmentCatalogReader = (*CatalogService)(nil)
 	_ port.PlanCatalogReader       = (*CatalogService)(nil)
+	_ port.RoleCatalogReader       = (*CatalogService)(nil)
 )
 
 func NewCatalogService(client port.CatalogAdminClient, cache port.Cache) *CatalogService {
@@ -200,4 +201,89 @@ func (s *CatalogService) setCachedPlans(ctx context.Context, plans []domain.Plan
 	}
 	_ = s.cache.Set(ctx, cacheKeyPlans(), raw, catalogCacheTTL)
 	_ = s.cache.Set(ctx, cacheKeyPlansStale(), raw, catalogStaleCacheTTL)
+}
+
+// ── RoleCatalogReader (ADR-0009 Option C) ─────────────────────────────
+
+// Roles returns all roles visible to tenantID (platform defaults + tenant
+// custom) via om:roles:{tenant_id} two-tier cache (600 s primary, 24 h stale).
+func (s *CatalogService) Roles(ctx context.Context, tenantID uuid.UUID) ([]domain.CatalogRole, error) {
+	primary := cacheKeyRoles(tenantID)
+	if cached := s.getCachedRoles(ctx, primary); cached != nil {
+		return cached, nil
+	}
+	portRoles, err := s.client.Roles(ctx, tenantID)
+	if err != nil {
+		if stale := s.getCachedRoles(ctx, cacheKeyRolesStale(tenantID)); stale != nil {
+			metrics.IncDependencyError("catalog", "roles", metrics.DependencyReasonFallbackServed)
+			s.log.WarnContext(ctx, "catalogadmin: Roles live call failed — serving stale-if-error fallback",
+				"tenant_id", tenantID, "error", err.Error())
+			return stale, nil
+		}
+		return nil, domain.NewError(domain.ErrCatalogUnavailable, "catalog service unavailable and no cached role data")
+	}
+	out := make([]domain.CatalogRole, len(portRoles))
+	for i, r := range portRoles {
+		out[i] = domain.CatalogRole{
+			ID: r.ID, TenantID: r.TenantID, Name: r.Name,
+			DisplayName: r.DisplayName, RequiresMFA: r.RequiresMFA, IsActive: r.IsActive,
+		}
+	}
+	s.setCachedRoles(ctx, tenantID, out)
+	return out, nil
+}
+
+// RoleByID scans the om:roles cache for the given UUID.
+func (s *CatalogService) RoleByID(ctx context.Context, tenantID, roleID uuid.UUID) (*domain.CatalogRole, error) {
+	all, err := s.Roles(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if all[i].ID == roleID {
+			return &all[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// FindRoleByName scans the om:roles cache for the given name (case-sensitive).
+func (s *CatalogService) FindRoleByName(ctx context.Context, tenantID uuid.UUID, name string) (*domain.CatalogRole, error) {
+	all, err := s.Roles(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if all[i].Name == name {
+			return &all[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *CatalogService) getCachedRoles(ctx context.Context, key string) []domain.CatalogRole {
+	if s.cache == nil {
+		return nil
+	}
+	raw, err := s.cache.Get(ctx, key)
+	if err != nil || raw == nil {
+		return nil
+	}
+	var out []domain.CatalogRole
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func (s *CatalogService) setCachedRoles(ctx context.Context, tenantID uuid.UUID, roles []domain.CatalogRole) {
+	if s.cache == nil {
+		return
+	}
+	raw, err := json.Marshal(roles)
+	if err != nil {
+		return
+	}
+	_ = s.cache.Set(ctx, cacheKeyRoles(tenantID), raw, catalogCacheTTL)
+	_ = s.cache.Set(ctx, cacheKeyRolesStale(tenantID), raw, catalogStaleCacheTTL)
 }

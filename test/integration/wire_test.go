@@ -135,7 +135,8 @@ func TestOutboxRoundTrip(t *testing.T) {
 		Data: domain.TenantRoleGrantedPayload{
 			UserID:   userID,
 			TenantID: tenantID,
-			RoleCode: domain.RoleTenantAdmin,
+			RoleID:   uuid.MustParse("33333333-3333-3333-3333-333333333333"),
+			RoleName: domain.RoleTenantAdmin,
 			ActorID:  actorID,
 		},
 	})

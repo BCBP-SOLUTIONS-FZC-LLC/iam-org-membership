@@ -73,6 +73,10 @@ func (c *scenarioCatalogClient) Plans(_ context.Context) ([]port.CatalogPlan, er
 	}, nil
 }
 
+func (c *scenarioCatalogClient) Roles(_ context.Context, _ uuid.UUID) ([]port.CatalogRole, error) {
+	return nil, nil // integration tests rely on the real catalog service or don't need roles
+}
+
 var _ port.CatalogAdminClient = (*scenarioCatalogClient)(nil)
 
 // scenarioRPClient — Realm Provisioner fake. Returns plausible KC UUIDs, no-ops on revoke.

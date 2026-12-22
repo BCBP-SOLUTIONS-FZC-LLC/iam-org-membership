@@ -65,17 +65,19 @@ func (noOwnerRoleRepo) ListByUser(context.Context, uuid.UUID, uuid.UUID) ([]doma
 func (noOwnerRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (noOwnerRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (noOwnerRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (noOwnerRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 2, nil }
-func (r noOwnerRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (noOwnerRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 2, nil
+}
+func (noOwnerRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 2, nil
 }
 func (noOwnerRoleRepo) Grant(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 	return nil, nil
 }
-func (noOwnerRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (noOwnerRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (noOwnerRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -287,32 +289,32 @@ func TestMembership_SetStatus_SuspendWithNilWorkflowClientSkipsAdvisory(t *testi
 // ownerRoleRepo returns a single tenant_owner grant for the queried user,
 // simulating the target being the (last) owner.
 type ownerRoleRepo struct {
-	countFn func(context.Context, uuid.UUID) (int, error)
+	countFn func(context.Context, uuid.UUID, uuid.UUID) (int, error)
 }
 
 func (r *ownerRoleRepo) ListByUser(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
-	return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenantOwner}}, nil
+	return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleName: domain.RoleTenantOwner}}, nil
 }
 
 func (r *ownerRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ownerRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *ownerRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ownerRoleRepo) CountActiveOwners(ctx context.Context, tid uuid.UUID) (int, error) {
+func (r *ownerRoleRepo) CountActiveOwners(ctx context.Context, tid, ownerRoleID uuid.UUID) (int, error) {
 	if r.countFn != nil {
-		return r.countFn(ctx, tid)
+		return r.countFn(ctx, tid, ownerRoleID)
 	}
 	return 1, nil
 }
-func (r *ownerRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *ownerRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
+	return r.CountActiveOwners(ctx, tenantID, ownerRoleID)
 }
 func (r *ownerRoleRepo) Grant(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ownerRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *ownerRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *ownerRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -323,7 +325,7 @@ var _ port.TenantRoleRepository = (*ownerRoleRepo)(nil)
 
 // TM-8: suspending the LAST tenant_owner → 422 last_owner_removal.
 func TestMembership_SetStatus_SuspendLastOwner_422LastOwnerRemoval(t *testing.T) {
-	roles := &ownerRoleRepo{countFn: func(context.Context, uuid.UUID) (int, error) { return 1, nil }}
+	roles := &ownerRoleRepo{countFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 1, nil }}
 	svc := service.NewMembershipService(
 		&fakeMembershipRepo{}, roles, nil, &port.TenantRepositoryNoop{}, nil,
 		nil, &fakeRPClient{}, nil, &ruTxRunner{}, nil,
@@ -338,7 +340,7 @@ func TestMembership_SetStatus_SuspendLastOwner_422LastOwnerRemoval(t *testing.T)
 
 // TM-8: suspending an owner when ≥2 owners exist → allowed (200).
 func TestMembership_SetStatus_SuspendOwnerWithOtherOwnersAllowed(t *testing.T) {
-	roles := &ownerRoleRepo{countFn: func(context.Context, uuid.UUID) (int, error) { return 2, nil }}
+	roles := &ownerRoleRepo{countFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 2, nil }}
 	m := &fakeMembershipRepo{
 		setStatusFn: func(_ context.Context, tid, uid uuid.UUID, s domain.MembershipStatus, ver int64) (*domain.TenantMembership, error) {
 			return &domain.TenantMembership{TenantID: tid, UserID: uid, Status: s, RecordVersion: ver + 1}, nil

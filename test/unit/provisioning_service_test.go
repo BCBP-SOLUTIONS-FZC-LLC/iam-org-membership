@@ -122,7 +122,7 @@ func TestProvisioning_SetMembershipStatus_SuspendNonOwner_NoOwnerlessEscalation(
 	countCalled := false
 	roles := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) {
 			countCalled = true

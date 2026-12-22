@@ -108,9 +108,9 @@ func TestMembershipsCache_ReconcileRoles_EvictsUserProjection(t *testing.T) {
 	mem := &domain.TenantMembership{ID: uuid.New(), TenantID: tenantID, UserID: userID, Status: domain.MembershipActive}
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
-		revokeFn: func(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+		revokeFn: func(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 			return &domain.TenantRole{}, nil
 		},
 	}

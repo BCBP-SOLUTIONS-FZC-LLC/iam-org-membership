@@ -268,7 +268,7 @@ func (r *fcgAuthZRepo) FindMembershipProjection(ctx context.Context, tenantID, u
 		MembershipStatus:   domain.MembershipActive,
 		SubscriptionStatus: domain.StatusActive,
 		TenantPlan:         domain.PlanStarter,
-		Roles:              []domain.TenantRoleCode{},
+		RoleIDs:            []uuid.UUID{},
 		Departments:        []domain.DeptMembershipView{},
 		TenantFeatureFlags: map[string]any{},
 	}, nil
@@ -437,7 +437,7 @@ func TestInvite_HappyPath_202(t *testing.T) {
 	)
 	h := NewInvitationHandler(svc)
 
-	body := `{"email":"alice@example.com","full_name":"Alice","initial_tenant_roles":["tender_admin"]}`
+	body := `{"email":"alice@example.com","full_name":"Alice","initial_tenant_roles":["11111111-1111-1111-1111-111111111111"]}`
 	c, w := buildCtx(http.MethodPost, "/", body, tenantOwnerCtx(tenantID))
 	setParams(c, "id", tenantID.String())
 	h.Invite(c)

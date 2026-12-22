@@ -283,7 +283,7 @@ func (r *MembershipRepository) ListRoster(ctx context.Context, tenantID uuid.UUI
 	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT tm.user_id,
-			       COALESCE((SELECT array_agg(tr.role_code::text ORDER BY tr.role_code::text)
+			       COALESCE((SELECT array_agg(tr.role_id::text ORDER BY tr.role_id::text)
 			                   FROM tenant_roles tr
 			                  WHERE tr.tenant_id = tm.tenant_id AND tr.user_id = tm.user_id
 			                    AND tr.deleted_at IS NULL), '{}'::text[]),
@@ -304,9 +304,13 @@ func (r *MembershipRepository) ListRoster(ctx context.Context, tenantID uuid.UUI
 			if err := rows.Scan(&m.UserID, &roles, &depts); err != nil {
 				return err
 			}
-			m.Roles = make([]domain.TenantRoleCode, len(roles))
-			for i, rc := range roles {
-				m.Roles[i] = domain.TenantRoleCode(rc)
+			m.Roles = make([]uuid.UUID, 0, len(roles))
+			for _, rc := range roles {
+				id, perr := uuid.Parse(rc)
+				if perr != nil {
+					continue // skip malformed role UUIDs; self-heals on next refresh
+				}
+				m.Roles = append(m.Roles, id)
 			}
 			m.DepartmentIDs = make([]uuid.UUID, 0, len(depts))
 			for _, d := range depts {

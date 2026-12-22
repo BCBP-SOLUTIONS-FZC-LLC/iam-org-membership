@@ -42,17 +42,19 @@ type DepartmentMembershipLevelChangedPayload struct {
 }
 
 type TenantRoleGrantedPayload struct {
-	UserID   uuid.UUID      `json:"user_id"`
-	TenantID uuid.UUID      `json:"tenant_id"`
-	RoleCode TenantRoleCode `json:"role_code"`
-	ActorID  uuid.UUID      `json:"actor_id"`
+	UserID   uuid.UUID `json:"user_id"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	RoleID   uuid.UUID `json:"role_id"`
+	RoleName string    `json:"role_name"`
+	ActorID  uuid.UUID `json:"actor_id"`
 }
 
 type TenantRoleRevokedPayload struct {
-	UserID   uuid.UUID      `json:"user_id"`
-	TenantID uuid.UUID      `json:"tenant_id"`
-	RoleCode TenantRoleCode `json:"role_code"`
-	ActorID  uuid.UUID      `json:"actor_id"`
+	UserID   uuid.UUID `json:"user_id"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	RoleID   uuid.UUID `json:"role_id"`
+	RoleName string    `json:"role_name"`
+	ActorID  uuid.UUID `json:"actor_id"`
 }
 
 // MembershipRevokedPayload is EventMembershipRevoked's data — deliberately

@@ -188,10 +188,11 @@ var llmSystemAllowedRoutes = map[string]bool{
 // format as commercialSystemAllowedRoutes. I-11 is deliberately absent:
 // Notification takes slug, display_name and logo_key from I-17 (CD-54).
 var notificationSystemAllowedRoutes = map[string]bool{
-	"GET /api/v1/internal/tenants/:id/members":      true, // I-21 — recipients by role / department
-	"GET /api/v1/internal/tenants/:id/plan-context": true, // I-17 — status, plan, slug, branding
-	"GET /api/v1/internal/tenants/:id/locale":       true, // I-9  — tenant locale
-	"GET /api/v1/internal/users/:id/memberships":    true, // I-8  — a user's tenants
+	"GET /api/v1/internal/tenants/:id/members":                true, // I-21  — recipients by role / department
+	"GET /api/v1/internal/tenants/:id/roles/:role_id/members": true, // ADR-0009 — list members by Catalog role UUID (Director/MD routing)
+	"GET /api/v1/internal/tenants/:id/plan-context":           true, // I-17  — status, plan, slug, branding
+	"GET /api/v1/internal/tenants/:id/locale":                 true, // I-9   — tenant locale
+	"GET /api/v1/internal/users/:id/memberships":              true, // I-8   — a user's tenants
 }
 
 // ingestionSystemAllowedRoutes is the per-route allow-list for the

@@ -247,7 +247,7 @@ func TestReconcileRoles_MalformedBody(t *testing.T) {
 // P28-M-02: invalid tenant UUID → 400.
 func TestReconcileRoles_InvalidTenantID(t *testing.T) {
 	h := &MembershipHandler{}
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantAdminCtx(uuid.New()))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantAdminCtx(uuid.New()))
 	setParams(c, "id", "not-a-uuid", "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	assertErrorCode(t, w, http.StatusBadRequest, "VALIDATION_ERROR")
@@ -258,7 +258,7 @@ func TestReconcileRoles_MemberRoleForbidden(t *testing.T) {
 	tenant := uuid.New()
 	rc := &requestctx.RequestContext{UserID: uuid.New(), TenantID: tenant, Roles: []string{"member"}}
 	h := &MembershipHandler{}
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, rc)
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, rc)
 	setParams(c, "id", tenant.String(), "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	assertErrorCode(t, w, http.StatusForbidden, "INSUFFICIENT_ROLE")
@@ -267,7 +267,7 @@ func TestReconcileRoles_MemberRoleForbidden(t *testing.T) {
 // P28-A-03: cross-tenant → 403.
 func TestReconcileRoles_CrossTenantForbidden(t *testing.T) {
 	h := &MembershipHandler{}
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantAdminCtx(uuid.New()))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantAdminCtx(uuid.New()))
 	setParams(c, "id", uuid.New().String(), "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	assertErrorCode(t, w, http.StatusForbidden, "INSUFFICIENT_ROLE")
@@ -303,18 +303,20 @@ func TestReconcileRoles_UnknownRoleCode(t *testing.T) {
 func TestReconcileRoles_LastOwnerRemovalBlocked(t *testing.T) {
 	tenant := uuid.New()
 	ownerID := uuid.New()
+	// Use ihOwnerRoleID so the catalog lookup (ihOwnerCatalog) can resolve
+	// the owner role UUID and trigger the TM-8 guard correctly.
 	roles := &p28RoleRepo{
 		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleID: ihOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) {
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) {
 			return 1, nil // only one owner left
 		},
-		revokeFn: func(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+		revokeFn: func(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 			return nil, domain.NewError(domain.ErrLastOwnerRemoval, "cannot remove the last tenant_owner")
 		},
 	}
-	svc := buildMembershipSvcWithRoles(roles)
+	svc := buildMembershipSvcWithRoles(roles).WithCatalog(&ihOwnerCatalog{})
 	h := NewMembershipHandler(svc)
 	c, w := buildCtx(http.MethodPut, "/", `{"roles":[]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", ownerID.String())
@@ -337,13 +339,13 @@ func TestReconcileRoles_GrantNewRole(t *testing.T) {
 	}
 	svc := buildMembershipSvcWithRoles(roles)
 	h := NewMembershipHandler(svc)
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantOwnerCtx(tenant))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", userID.String())
 	h.ReconcileRoles(c)
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "tender_admin")
+	assert.Contains(t, w.Body.String(), "11111111-1111-1111-1111-111111111111")
 	assert.Contains(t, w.Body.String(), `"user_id"`)
-	assert.Contains(t, w.Body.String(), `"roles":["tender_admin"]`)
+	assert.Contains(t, w.Body.String(), `"roles":["11111111-1111-1111-1111-111111111111"]`)
 }
 
 // P28-H-04: empty desired set → all roles revoked; returns 200.
@@ -352,11 +354,11 @@ func TestReconcileRoles_EmptySetRevokesAll(t *testing.T) {
 	userID := uuid.New()
 	roles := &p28RoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin, TenantID: tenant, UserID: userID}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin, TenantID: tenant, UserID: userID}}, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 1, nil },
-		revokeFn: func(_ context.Context, _, _ uuid.UUID, code domain.TenantRoleCode) (*domain.TenantRole, error) {
-			return &domain.TenantRole{RoleCode: code}, nil
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 1, nil },
+		revokeFn: func(_ context.Context, _, _, roleID uuid.UUID) (*domain.TenantRole, error) {
+			return &domain.TenantRole{RoleID: roleID}, nil
 		},
 	}
 	svc := buildMembershipSvcWithRoles(roles)
@@ -381,7 +383,7 @@ func TestReconcileRoles_Idempotent(t *testing.T) {
 	}
 	roles := &p28RoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	svc := service.NewMembershipService(
@@ -391,11 +393,11 @@ func TestReconcileRoles_Idempotent(t *testing.T) {
 		happyTxRunner{}, nil,
 	)
 	h := NewMembershipHandler(svc)
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantOwnerCtx(tenant))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", userID.String())
 	h.ReconcileRoles(c)
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), `"roles":["tender_admin"]`)
+	assert.Contains(t, w.Body.String(), `"roles":["11111111-1111-1111-1111-111111111111"]`)
 }
 
 // P28-NF-01: user not found in tenant → 404.
@@ -414,7 +416,7 @@ func TestReconcileRoles_UserNotFound(t *testing.T) {
 		happyTxRunner{}, nil,
 	)
 	h := NewMembershipHandler(svc)
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantOwnerCtx(tenant))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -555,7 +557,7 @@ func TestReconcileRoles_TenantNotFound(t *testing.T) {
 		happyTxRunner{}, nil,
 	)
 	h := NewMembershipHandler(svc)
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantOwnerCtx(tenant))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -596,10 +598,10 @@ func (e *extInviteRepo) CountCreatedInWindow(ctx context.Context, tid uuid.UUID,
 // p28RoleRepo is a minimal TenantRoleRepository fake for P-28 tests.
 type p28RoleRepo struct {
 	listByUserFn        func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error)
-	listByRoleFn        func(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error)
-	countActiveOwnersFn func(context.Context, uuid.UUID) (int, error)
+	listByRoleIDFn      func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error)
+	countActiveOwnersFn func(context.Context, uuid.UUID, uuid.UUID) (int, error)
 	grantFn             func(context.Context, *domain.TenantRole) (*domain.TenantRole, error)
-	revokeFn            func(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error)
+	revokeFn            func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*domain.TenantRole, error)
 	softDeleteAllFn     func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error)
 }
 
@@ -613,20 +615,20 @@ func (r *p28RoleRepo) ListByUser(ctx context.Context, t, u uuid.UUID) ([]domain.
 func (r *p28RoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *p28RoleRepo) ListByRole(ctx context.Context, t uuid.UUID, code domain.TenantRoleCode) ([]domain.TenantRole, error) {
-	if r.listByRoleFn != nil {
-		return r.listByRoleFn(ctx, t, code)
+func (r *p28RoleRepo) ListByRoleID(ctx context.Context, t, roleID uuid.UUID) ([]domain.TenantRole, error) {
+	if r.listByRoleIDFn != nil {
+		return r.listByRoleIDFn(ctx, t, roleID)
 	}
 	return nil, nil
 }
-func (r *p28RoleRepo) CountActiveOwners(ctx context.Context, t uuid.UUID) (int, error) {
+func (r *p28RoleRepo) CountActiveOwners(ctx context.Context, t, ownerRoleID uuid.UUID) (int, error) {
 	if r.countActiveOwnersFn != nil {
-		return r.countActiveOwnersFn(ctx, t)
+		return r.countActiveOwnersFn(ctx, t, ownerRoleID)
 	}
 	return 2, nil // default: more than 1 owner so no TM-8 trigger
 }
-func (r *p28RoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *p28RoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
+	return r.CountActiveOwners(ctx, tenantID, ownerRoleID)
 }
 func (r *p28RoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if r.grantFn != nil {
@@ -634,11 +636,11 @@ func (r *p28RoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain
 	}
 	return tr, nil
 }
-func (r *p28RoleRepo) Revoke(ctx context.Context, t, u uuid.UUID, code domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *p28RoleRepo) Revoke(ctx context.Context, t, u, roleID uuid.UUID) (*domain.TenantRole, error) {
 	if r.revokeFn != nil {
-		return r.revokeFn(ctx, t, u, code)
+		return r.revokeFn(ctx, t, u, roleID)
 	}
-	return &domain.TenantRole{RoleCode: code}, nil
+	return &domain.TenantRole{RoleID: roleID}, nil
 }
 func (r *p28RoleRepo) SoftDeleteAllForUser(ctx context.Context, t, u uuid.UUID) ([]domain.TenantRole, error) {
 	if r.softDeleteAllFn != nil {

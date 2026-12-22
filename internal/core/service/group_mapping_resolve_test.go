@@ -81,7 +81,7 @@ func TestResolveMappings_CacheMissPopulatesPrimaryAndStale(t *testing.T) {
 			return &port.GroupResolution{
 				DeptMappings:       []port.ResolvedDeptMapping{{KeycloakGroupName: "eng-team", DepartmentID: deptID}},
 				DeptRoleMappings:   []port.ResolvedDeptRoleMapping{{KeycloakGroupName: "eng-team", RoleCode: domain.DeptReviewer}},
-				TenantRoleMappings: []port.ResolvedTenantRoleMapping{{KeycloakGroupName: "admins", RoleCode: domain.RoleTenantAdmin}},
+				TenantRoleMappings: []port.ResolvedTenantRoleMapping{{KeycloakGroupName: "admins", RoleID: uuid.New(), RoleName: domain.RoleTenantAdmin}},
 			}, nil
 		},
 	}

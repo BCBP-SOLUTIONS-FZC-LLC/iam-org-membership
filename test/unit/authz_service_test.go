@@ -85,12 +85,13 @@ func TestAuthZ_GetMembership_RepoErrorPropagates(t *testing.T) {
 
 func TestAuthZ_GetMembership_InjectsDerivedMemberRoleFirst(t *testing.T) {
 	tenantID, userID := uuid.New(), uuid.New()
+	tenantAdminRoleID := uuid.New()
 	repo := &fakeAuthZRepo{findFn: func(context.Context, uuid.UUID, uuid.UUID) (*port.MembershipProjectionRow, error) {
 		return &port.MembershipProjectionRow{
 			MembershipStatus:   domain.MembershipActive,
 			TenantPlan:         domain.PlanStarter,
 			SubscriptionStatus: domain.StatusActive,
-			Roles:              []domain.TenantRoleCode{domain.RoleTenantAdmin},
+			RoleIDs:            []uuid.UUID{tenantAdminRoleID},
 		}, nil
 	}}
 	svc := service.NewAuthZService(repo, &fakePlanReader{}, &fakeDeptReader{}, nil)
@@ -98,8 +99,8 @@ func TestAuthZ_GetMembership_InjectsDerivedMemberRoleFirst(t *testing.T) {
 	proj, err := svc.GetMembership(context.Background(), tenantID, userID)
 	require.NoError(t, err)
 	require.Len(t, proj.Roles, 2)
-	assert.Equal(t, domain.RoleMember, proj.Roles[0], "TR-7: derived 'member' must be injected first")
-	assert.Equal(t, domain.RoleTenantAdmin, proj.Roles[1])
+	assert.Equal(t, domain.RoleMember, proj.Roles[0].RoleName, "TR-7: derived 'member' must be injected first")
+	assert.Equal(t, tenantAdminRoleID, proj.Roles[1].RoleID)
 }
 
 func TestAuthZ_GetMembership_ReadOnlyDerivedFromCancelledStatus(t *testing.T) {

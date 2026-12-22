@@ -1067,6 +1067,42 @@ func (h *InternalHandler) GetOwnerContact(c *gin.Context) {
 	c.JSON(http.StatusOK, TenantOwnerContactResponse{OwnerUserIDs: ids})
 }
 
+// ListMembersByRoleID is the new list-by-role endpoint (ADR-0009 hand-off §5).
+// Returns all users holding the given Catalog role UUID in the tenant, with
+// role_name resolved from om:roles. Callers: Notification, Tender Services.
+//
+// @Summary      List members holding a specific role (ADR-0009)
+// @Description  Returns tenant_roles rows for role_id with role_name. iam-system only.
+// @Tags         internal
+// @Produce      json
+// @Param        id       path   string  true  "Tenant UUID"  format(uuid)
+// @Param        role_id  path   string  true  "Role UUID"    format(uuid)
+// @Success      200  {object}  MembersByRoleResponse
+// @Failure      400  {object}  ProblemResponse
+// @Failure      403  {object}  ProblemResponse
+// @Security     UserID
+// @Security     TenantID
+// @Security     TenantRoles
+// @Router       /internal/tenants/{id}/roles/{role_id}/members [get]
+func (h *InternalHandler) ListMembersByRoleID(c *gin.Context) {
+	tenantID, err := parseTenantIDParam(c)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	roleID, err := parseUUIDParam(c, "role_id")
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	entries, err := h.membership.ListRoleMembers(c.Request.Context(), tenantID, roleID)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, MembersByRoleResponse{Members: entries})
+}
+
 // SetAutomationPrincipal is I-23 — stores the Keycloak sub UUID of the
 // tenant's platform-automation principal so I-8 can return a synthetic
 // projection instead of 404 (Option A, §6.2.3.10). Called by Realm

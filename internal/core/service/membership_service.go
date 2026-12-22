@@ -35,6 +35,7 @@ type MembershipService struct {
 	workflow        port.WorkflowClient
 	txRunner        port.TxRunner
 	logger          port.SlogStyleLogger
+	catalog         port.RoleCatalogReader
 }
 
 // NewMembershipService builds a MembershipService. logger may be nil —
@@ -69,6 +70,14 @@ func (s *MembershipService) WithTokenServiceClient(c port.TokenServiceClient) *M
 	return s
 }
 
+// WithCatalog injects the RoleCatalogReader used for ADR-0009 role validation
+// and owner-role UUID lookup. Optional — nil means role catalog validation is
+// skipped (catalog unavailable degrades to allow, same as AUTH-9 pattern).
+func (s *MembershipService) WithCatalog(c port.RoleCatalogReader) *MembershipService {
+	s.catalog = c
+	return s
+}
+
 // isServiceAccountOrDegrade calls Token Service's TS-5 lookup and, on
 // failure, degrades to false (allow the operation) rather than blocking the
 // whole ReconcileRoles call — AUTH-9 is defense-in-depth on top of the
@@ -90,6 +99,21 @@ func (s *MembershipService) isServiceAccountOrDegrade(ctx context.Context, tenan
 		return false
 	}
 	return isServiceAccount
+}
+
+// ownerRoleID looks up the tenant_owner role UUID from the catalog cache.
+// Returns uuid.Nil on failure (catalog nil, not found, or error) — callers
+// must treat uuid.Nil as "unknown" and choose a safe default (e.g. skip the
+// guard or fall back to a name-based check).
+func (s *MembershipService) ownerRoleID(ctx context.Context, tenantID uuid.UUID) uuid.UUID {
+	if s.catalog == nil {
+		return uuid.Nil
+	}
+	r, err := s.catalog.FindRoleByName(ctx, tenantID, domain.RoleTenantOwner)
+	if err != nil || r == nil {
+		return uuid.Nil
+	}
+	return r.ID
 }
 
 // DelegateImpactAdvisory carries the WFI-13 advisory attached to a P-7
@@ -131,9 +155,9 @@ func (s *MembershipService) List(ctx context.Context, tenantID uuid.UUID, cursor
 	if err != nil {
 		return nil, err
 	}
-	rolesByUser := make(map[uuid.UUID][]domain.TenantRoleCode, len(userIDs))
+	rolesByUser := make(map[uuid.UUID][]string, len(userIDs))
 	for _, tr := range allRoles {
-		rolesByUser[tr.UserID] = append(rolesByUser[tr.UserID], tr.RoleCode)
+		rolesByUser[tr.UserID] = append(rolesByUser[tr.UserID], tr.RoleID.String())
 	}
 
 	// Batch-fetch dept memberships for all users on the page (one query).
@@ -154,12 +178,45 @@ func (s *MembershipService) List(ctx context.Context, tenantID uuid.UUID, cursor
 		mem := &page.Items[i]
 		uid := mem.Membership.UserID
 		// TR-7: "member" is derived at read time — never stored in tenant_roles.
-		codes := []domain.TenantRoleCode{domain.RoleMember}
+		codes := []string{domain.RoleMember}
 		codes = append(codes, rolesByUser[uid]...)
 		mem.TenantRoles = codes
 		mem.Departments = deptsByUser[uid] // nil → empty slice acceptable (I8-4 pattern)
 	}
 	return page, nil
+}
+
+// RoleMemberEntry is one element in the list-by-role response (new endpoint §5).
+type RoleMemberEntry struct {
+	UserID    uuid.UUID `json:"user_id"`
+	RoleID    uuid.UUID `json:"role_id"`
+	RoleName  string    `json:"role_name"`
+	GrantedAt time.Time `json:"granted_at"`
+}
+
+// ListRoleMembers returns all users holding roleID in the tenant (new I-21 §5).
+// Role name is resolved from the om:roles cache; falls back to empty string on
+// Catalog outage (the UUID is always present and authoritative for callers).
+func (s *MembershipService) ListRoleMembers(ctx context.Context, tenantID, roleID uuid.UUID) ([]RoleMemberEntry, error) {
+	rows, err := s.roles.ListByRoleID(ctx, tenantID, roleID)
+	if err != nil {
+		return nil, err
+	}
+	roleName := ""
+	if s.catalog != nil {
+		if cr, cerr := s.catalog.RoleByID(ctx, tenantID, roleID); cerr == nil && cr != nil {
+			roleName = cr.Name
+		}
+	}
+	out := make([]RoleMemberEntry, len(rows))
+	for i, r := range rows {
+		name := r.RoleName
+		if name == "" {
+			name = roleName
+		}
+		out[i] = RoleMemberEntry{UserID: r.UserID, RoleID: r.RoleID, RoleName: name, GrantedAt: r.CreatedAt}
+	}
+	return out, nil
 }
 
 // CheckActiveMembership backs the new internal GET
@@ -186,9 +243,9 @@ func (s *MembershipService) Get(ctx context.Context, tenantID, userID uuid.UUID)
 		return nil, err
 	}
 	// TR-7: "member" is derived at read time — never stored in tenant_roles.
-	codes := []domain.TenantRoleCode{domain.RoleMember}
+	codes := []string{domain.RoleMember}
 	for _, tr := range trs {
-		codes = append(codes, tr.RoleCode)
+		codes = append(codes, tr.RoleID.String())
 	}
 	dms, err := s.deptMemberships.ListByUser(ctx, tenantID, userID)
 	if err != nil {
@@ -262,7 +319,7 @@ func (s *MembershipService) SetStatus(ctx context.Context, tenantID, userID uuid
 		}
 		isOwner := false
 		for _, tr := range trs {
-			if tr.RoleCode == domain.RoleTenantOwner {
+			if tr.RoleName == domain.RoleTenantOwner {
 				isOwner = true
 				break
 			}
@@ -271,6 +328,7 @@ func (s *MembershipService) SetStatus(ctx context.Context, tenantID, userID uuid
 		if isOwner {
 			// Owner-affecting suspend: take TM-13 tenant row lock, then check
 			// TM-8 last-owner guard inside the lock (same pattern as P-8/P-28).
+			suspendOwnerRoleID := s.ownerRoleID(ctx, tenantID)
 			var txErr error
 			err = s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 				if err := s.tenants.LockByID(txCtx, tenantID); err != nil {
@@ -286,7 +344,7 @@ func (s *MembershipService) SetStatus(ctx context.Context, tenantID, userID uuid
 				}
 				alreadySuspended := ferr == nil && cur != nil && cur.Status == domain.MembershipSuspended
 				if !alreadySuspended {
-					owners, err := s.roles.CountActiveOwnersActive(txCtx, tenantID)
+					owners, err := s.roles.CountActiveOwnersActive(txCtx, tenantID, suspendOwnerRoleID)
 					if err != nil {
 						return err
 					}
@@ -366,10 +424,12 @@ func (s *MembershipService) SetStatus(ctx context.Context, tenantID, userID uuid
 	return res, nil
 }
 
-// ReconcileRoles is P-28 — full-replacement multi-role reconcile.
-// Enforces TM-8 last-owner guard: if the actor is stripping the tenant_owner
-// role from the last active owner, return 422 last_owner_removal.
-func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID uuid.UUID, desired []domain.TenantRoleCode, actorID uuid.UUID) ([]domain.TenantRole, []domain.TenantRole, error) {
+// ReconcileRoles is P-28 — full-replacement multi-role reconcile (ADR-0009).
+// Accepts desired role UUIDs from the Catalog roles table; validates each
+// against the om:roles cache. Enforces TM-8 last-owner guard: if the actor
+// is stripping the tenant_owner role from the last active owner, return 422
+// last_owner_removal.
+func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID uuid.UUID, desired []uuid.UUID, actorID uuid.UUID) ([]domain.TenantRole, []domain.TenantRole, error) {
 	// AUTH-9 defense-in-depth: reject a service-account target before any
 	// other check. In normal operation this can never fire — the automation
 	// principal never acquires a tenant_memberships row, so the membership
@@ -380,16 +440,34 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 		return nil, nil, domain.NewError(domain.ErrServiceAccountNotGrantable,
 			"service accounts cannot be granted a tenant role")
 	}
-	// Validate: no 'member' in desired set (TR-7). ErrInvalidRole → 400
-	// invalid_role per LLD §17.
-	for _, code := range desired {
-		if code == domain.RoleMember {
-			return nil, nil, domain.NewError(domain.ErrInvalidRole, "member cannot be granted; it is derived").
-				WithDetails(map[string]any{"code": "invalid_role"})
+
+	// Validate desired role IDs against om:roles catalog cache (ADR-0009).
+	// Fail-open when catalog is nil or the Roles() call returns an error
+	// (network/timeout): the DB constraint chk_tr_role_id_not_nil still guards.
+	// When the catalog call succeeds (even returning an empty list), unknown or
+	// inactive role IDs are rejected.
+	roleInfo := map[uuid.UUID]domain.CatalogRole{}
+	roleCatalogOK := false
+	if s.catalog != nil {
+		if catalogRoles, cerr := s.catalog.Roles(ctx, tenantID); cerr == nil {
+			roleCatalogOK = true
+			for _, cr := range catalogRoles {
+				roleInfo[cr.ID] = cr
+			}
 		}
-		if !code.IsElevated() {
-			return nil, nil, domain.NewError(domain.ErrInvalidRole, "unknown role_code").
-				WithDetails(map[string]any{"code": "invalid_role"})
+		// cerr != nil → catalog unavailable → skip validation (fail-open)
+	}
+	if roleCatalogOK {
+		for _, roleID := range desired {
+			cr, known := roleInfo[roleID]
+			if !known || !cr.IsActive {
+				return nil, nil, domain.NewError(domain.ErrInvalidRole, "role not found or inactive").
+					WithDetails(map[string]any{"code": "invalid_role", "role_id": roleID})
+			}
+			if cr.Name == domain.RoleMember {
+				return nil, nil, domain.NewError(domain.ErrInvalidRole, "member cannot be granted; it is derived").
+					WithDetails(map[string]any{"code": "invalid_role"})
+			}
 		}
 	}
 
@@ -402,42 +480,57 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 	if err != nil {
 		return nil, nil, err
 	}
-	currentSet := map[domain.TenantRoleCode]domain.TenantRole{}
+	currentSet := map[uuid.UUID]domain.TenantRole{}
 	for _, tr := range current {
-		currentSet[tr.RoleCode] = tr
+		currentSet[tr.RoleID] = tr
 	}
-	desiredSet := map[domain.TenantRoleCode]struct{}{}
-	for _, code := range desired {
-		desiredSet[code] = struct{}{}
+	desiredSet := map[uuid.UUID]struct{}{}
+	for _, roleID := range desired {
+		desiredSet[roleID] = struct{}{}
 	}
 
 	// HLD §6.4 / web-shell OM-6: only a tenant_owner may add or remove
 	// tenant_owner or tenant_admin. A tenant_admin may still reconcile
 	// tender_admin, as long as the admin roles are left as they are.
-	var touched []domain.TenantRoleCode
-	for code := range desiredSet {
-		if _, ok := currentSet[code]; !ok {
-			touched = append(touched, code)
+	// Resolve touched role names for the owner-only check.
+	var touchedNames []string
+	for roleID := range desiredSet {
+		if _, ok := currentSet[roleID]; !ok {
+			if cr, ok := roleInfo[roleID]; ok {
+				touchedNames = append(touchedNames, cr.Name)
+			}
 		}
 	}
-	for code := range currentSet {
-		if _, ok := desiredSet[code]; !ok {
-			touched = append(touched, code)
+	for roleID := range currentSet {
+		if _, ok := desiredSet[roleID]; !ok {
+			if cr, ok := roleInfo[roleID]; ok {
+				touchedNames = append(touchedNames, cr.Name)
+			} else if tr := currentSet[roleID]; tr.RoleName != "" {
+				touchedNames = append(touchedNames, tr.RoleName)
+			}
 		}
 	}
-	if err := requireOwnerForAdminRoles(ctx, touched); err != nil {
+	if err := requireOwnerForAdminRoles(ctx, touchedNames); err != nil {
 		return nil, nil, err
 	}
 
 	// TM-8 pre-check outside tx: fast-path rejection avoids acquiring the lock.
 	// BUG-P28-1 fix: authoritative re-check with SELECT FOR UPDATE is inside the tx.
+	ownerID := s.ownerRoleID(ctx, tenantID)
 	strippingOwner := false
-	if _, hadOwner := currentSet[domain.RoleTenantOwner]; hadOwner {
-		if _, keepsOwner := desiredSet[domain.RoleTenantOwner]; !keepsOwner {
-			strippingOwner = true
-			if err := s.lastOwnerGuard(ctx, tenantID, m.Status); err != nil {
-				return nil, nil, err
+	for id, tr := range currentSet {
+		// Match owner by UUID when catalog is available; fall back to role name
+		// when catalog is nil (ownerID == uuid.Nil) so TM-8 still fires in tests.
+		isOwner := (ownerID != uuid.Nil && id == ownerID) ||
+			(ownerID == uuid.Nil && tr.RoleName == domain.RoleTenantOwner)
+		if isOwner {
+			if _, keepsOwner := desiredSet[id]; !keepsOwner {
+				strippingOwner = true
+				if err := s.lastOwnerGuard(ctx, tenantID, m.Status); err != nil {
+					return nil, nil, err
+				}
 			}
+			break
 		}
 	}
 	// GAP-P28-2: if the desired set is empty ([]) and the user held elevated
@@ -445,7 +538,7 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 	// (last owner) is a hard block. Logged for observability but not rejected.
 
 	// Compute grants + revokes inside one tx so state writes + events
-	// commit atomically (§16 A14: one event per role_code, EVT-10).
+	// commit atomically (§16 A14: one event per role UUID, EVT-10).
 	var granted []domain.TenantRole
 	var revoked []domain.TenantRole
 	err = s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
@@ -454,7 +547,7 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 		// correctly and the last-owner invariant holds under contention.
 		// Rev 2.58: a change to tenant_owner/tenant_admin also takes the lock,
 		// so it serialises with P-7's privileged-target re-check.
-		if strippingOwner || touchesAdminRole(touched) {
+		if strippingOwner || touchesAdminRole(touchedNames) {
 			if err := s.tenants.LockByID(txCtx, tenantID); err != nil {
 				return err
 			}
@@ -476,8 +569,8 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 			rcIP = rc.ClientIP
 			rcUA = rc.UserAgent
 		}
-		for code := range desiredSet {
-			if _, ok := currentSet[code]; ok {
+		for roleID := range desiredSet {
+			if _, ok := currentSet[roleID]; ok {
 				continue
 			}
 			// NEW-CONC-01 (EVT-10): Grant is INSERT … ON CONFLICT DO NOTHING
@@ -485,10 +578,11 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 			// inserted it first. Only a row carrying the ID this call asked
 			// for was inserted here, so only then is it reported as granted
 			// and a TenantRoleGranted enqueued — no event without its DB change.
+			cr := roleInfo[roleID]
 			newID := uuid.New()
 			tr, err := s.roles.Grant(txCtx, &domain.TenantRole{
 				ID: newID, TenantID: tenantID, UserID: userID,
-				TenantMembershipID: m.ID, RoleCode: code, GrantedBy: actorID,
+				TenantMembershipID: m.ID, RoleID: roleID, RoleName: cr.Name, GrantedBy: actorID,
 			})
 			if err != nil {
 				return err
@@ -506,22 +600,22 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 					IPAddress: rcIP,
 					UserAgent: rcUA,
 					Data: domain.TenantRoleGrantedPayload{
-						UserID: userID, TenantID: tenantID, RoleCode: code, ActorID: actorID,
+						UserID: userID, TenantID: tenantID, RoleID: roleID, RoleName: cr.Name, ActorID: actorID,
 					},
 				}); err != nil {
 					return err
 				}
 			}
 		}
-		for code := range currentSet {
-			if _, ok := desiredSet[code]; ok {
+		for roleID, tr := range currentSet {
+			if _, ok := desiredSet[roleID]; ok {
 				continue
 			}
-			tr, err := s.roles.Revoke(txCtx, tenantID, userID, code)
+			rtr, err := s.roles.Revoke(txCtx, tenantID, userID, roleID)
 			if err != nil {
 				return err
 			}
-			revoked = append(revoked, *tr)
+			revoked = append(revoked, *rtr)
 			if pub != nil {
 				if err := pub.Enqueue(txCtx, &domain.DomainEvent{
 					Type:      domain.EventTenantRoleRevoked,
@@ -531,7 +625,7 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 					IPAddress: rcIP,
 					UserAgent: rcUA,
 					Data: domain.TenantRoleRevokedPayload{
-						UserID: userID, TenantID: tenantID, RoleCode: code, ActorID: actorID,
+						UserID: userID, TenantID: tenantID, RoleID: roleID, RoleName: tr.RoleName, ActorID: actorID,
 					},
 				}); err != nil {
 					return err
@@ -561,7 +655,15 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 // suspended owner does not count). A suspended target does not lower the
 // active-owner count, so only the first rule applies to it.
 func (s *MembershipService) lastOwnerGuard(ctx context.Context, tenantID uuid.UUID, targetStatus domain.MembershipStatus) error {
-	owners, err := s.roles.CountActiveOwners(ctx, tenantID)
+	ownerID := s.ownerRoleID(ctx, tenantID)
+	// When catalog is unavailable, ownerID == uuid.Nil and CountActiveOwners would
+	// query for role_id = nil (returning 0), causing a false-positive 422.
+	// Return a retriable error so the caller can retry once catalog recovers.
+	if ownerID == uuid.Nil {
+		return domain.NewError(domain.ErrCatalogUnavailable,
+			"cannot verify last-owner invariant: tenant_owner role UUID unavailable from Catalog")
+	}
+	owners, err := s.roles.CountActiveOwners(ctx, tenantID, ownerID)
 	if err != nil {
 		return err
 	}
@@ -571,7 +673,7 @@ func (s *MembershipService) lastOwnerGuard(ctx context.Context, tenantID uuid.UU
 	if targetStatus != domain.MembershipActive {
 		return nil
 	}
-	active, err := s.roles.CountActiveOwnersActive(ctx, tenantID)
+	active, err := s.roles.CountActiveOwnersActive(ctx, tenantID, ownerID)
 	if err != nil {
 		return err
 	}
@@ -655,7 +757,7 @@ func (s *MembershipService) RemoveUser(ctx context.Context, tenantID, userID, ac
 		}
 		wasOwner := false
 		for _, tr := range trs {
-			if tr.RoleCode == domain.RoleTenantOwner {
+			if tr.RoleName == domain.RoleTenantOwner {
 				wasOwner = true
 				break
 			}
@@ -688,7 +790,7 @@ func (s *MembershipService) RemoveUser(ctx context.Context, tenantID, userID, ac
 					Subject: userID.String(), Actor: actorID.String(),
 					IPAddress: rcIP, UserAgent: rcUA,
 					Data: domain.TenantRoleRevokedPayload{
-						UserID: userID, TenantID: tenantID, RoleCode: r.RoleCode, ActorID: actorID,
+						UserID: userID, TenantID: tenantID, RoleID: r.RoleID, RoleName: r.RoleName, ActorID: actorID,
 					},
 				}); err != nil {
 					return err
@@ -820,9 +922,9 @@ func (s *MembershipService) ValidateAndEmitAssigneeOverride(ctx context.Context,
 	}
 	hasElevated := false
 	for _, tr := range actorRoles {
-		if tr.RoleCode == domain.RoleTenderAdmin ||
-			tr.RoleCode == domain.RoleTenantAdmin ||
-			tr.RoleCode == domain.RoleTenantOwner {
+		if tr.RoleName == domain.RoleTenderAdmin ||
+			tr.RoleName == domain.RoleTenantAdmin ||
+			tr.RoleName == domain.RoleTenantOwner {
 			hasElevated = true
 			break
 		}

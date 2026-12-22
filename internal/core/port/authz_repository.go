@@ -31,7 +31,7 @@ type MembershipProjectionRow struct {
 	LocalAccountsEnabled bool
 	ResidencyMode        domain.ResidencyMode // CD-37
 	TenantFeatureFlags   map[string]any
-	Roles                []domain.TenantRoleCode
+	RoleIDs              []uuid.UUID // raw role_id UUIDs from tenant_roles (ADR-0009)
 	Departments          []domain.DeptMembershipView
 }
 

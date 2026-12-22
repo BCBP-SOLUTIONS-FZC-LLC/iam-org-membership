@@ -9,6 +9,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/pkg/requestctx"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type InvitationHandler struct {
@@ -92,15 +93,21 @@ func (h *InvitationHandler) Invite(c *gin.Context) {
 		HandleError(c, err)
 		return
 	}
-	roles := make([]domain.TenantRoleCode, len(req.InitialTenantRoles))
-	for i, r := range req.InitialTenantRoles {
-		roles[i] = domain.TenantRoleCode(r)
+	roleIDs := make([]uuid.UUID, 0, len(req.InitialTenantRoles))
+	for _, r := range req.InitialTenantRoles {
+		id, perr := uuid.Parse(r)
+		if perr != nil {
+			HandleError(c, domain.NewError(domain.ErrInvalidRole, "initial_tenant_roles must be valid UUIDs").
+				WithDetails(map[string]any{"code": "invalid_role", "value": r}))
+			return
+		}
+		roleIDs = append(roleIDs, id)
 	}
 	rc, _ := requestctx.FromContext(c.Request.Context())
 	inv, err := h.svc.Invite(c.Request.Context(), tenantID, service.InvitationInput{
 		Email:               req.Email,
 		FullName:            req.FullName,
-		InitialTenantRoles:  roles,
+		InitialTenantRoles:  roleIDs,
 		InitialDeptMappings: req.InitialDeptMappings,
 	}, rc.UserID)
 	if err != nil {
@@ -181,16 +188,16 @@ func invitationToResponse(inv domain.PendingInvitation) InvitationResponse {
 		ExpiresAt:     inv.ExpiresAt,
 		RecordVersion: inv.RecordVersion,
 		// GAP-4, LLD §5.4 P-30 item shape.
-		InitialTenantRoles: rolesToStrings(inv.InitialTenantRoles),
+		InitialTenantRoles: uuidSliceToStrings(inv.InitialTenantRoles),
 		InvitedBy:          inv.InvitedBy,
 		CreatedAt:          inv.CreatedAt,
 	}
 }
 
-func rolesToStrings(rs []domain.TenantRoleCode) []string {
-	out := make([]string, 0, len(rs))
-	for _, r := range rs {
-		out = append(out, string(r))
+func uuidSliceToStrings(ids []uuid.UUID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
 	}
 	return out
 }

@@ -95,23 +95,75 @@ func TestSessionContext_ReadOnlyUntil_NilWhenActive(t *testing.T) {
 
 // ── OM-6: only a tenant_owner may grant or revoke tenant_owner/tenant_admin ─
 
+// Role UUIDs used by the om6Service helpers (ADR-0009).
+var (
+	wsOwnerRoleID  = uuid.MustParse("11110001-0000-0000-0000-000000000001")
+	wsAdminRoleID  = uuid.MustParse("11110001-0000-0000-0000-000000000002")
+	wsTenderRoleID = uuid.MustParse("11110001-0000-0000-0000-000000000003")
+)
+
+// wsCatalog is a RoleCatalogReader that returns the three well-known test roles.
+type wsCatalog struct{}
+
+func (c *wsCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return []domain.CatalogRole{
+		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true},
+		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true},
+		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false},
+	}, nil
+}
+func (c *wsCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
+	for _, r := range []domain.CatalogRole{
+		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true},
+		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true},
+		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false},
+	} {
+		if r.ID == roleID {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+func (c *wsCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
+	for _, r := range []domain.CatalogRole{
+		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true},
+		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true},
+		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false},
+	} {
+		if r.Name == name {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*wsCatalog)(nil)
+
+// wsNameToID maps role name → UUID for om6Service's current-role list.
+var wsNameToID = map[domain.TenantRoleCode]uuid.UUID{
+	domain.RoleTenantOwner: wsOwnerRoleID,
+	domain.RoleTenantAdmin: wsAdminRoleID,
+	domain.RoleTenderAdmin: wsTenderRoleID,
+}
+
 func om6Service(current []domain.TenantRoleCode) (*service.MembershipService, *rrPub) {
 	mem := &domain.TenantMembership{ID: uuid.New(), Status: domain.MembershipActive}
 	roles := &extRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			out := make([]domain.TenantRole, len(current))
 			for i, c := range current {
-				out[i] = domain.TenantRole{RoleCode: c}
+				out[i] = domain.TenantRole{RoleName: c, RoleID: wsNameToID[c]}
 			}
 			return out, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 2, nil },
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 2, nil },
 	}
 	m := &fakeMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
 		return mem, nil
 	}}
 	pub := &rrPub{}
-	return service.NewMembershipService(m, roles, nil, &port.TenantRepositoryNoop{}, nil, nil, &fakeRPClient{}, nil, &rrTxRunner{pub: pub}, nil), pub
+	return service.NewMembershipService(m, roles, nil, &port.TenantRepositoryNoop{}, nil, nil, &fakeRPClient{}, nil, &rrTxRunner{pub: pub}, nil).
+		WithCatalog(&wsCatalog{}), pub
 }
 
 func callerCtx(roles ...string) context.Context {
@@ -124,10 +176,10 @@ func TestReconcileRoles_AdminCannotChangeAdminRoles(t *testing.T) {
 	cases := []struct {
 		name    string
 		current []domain.TenantRoleCode
-		desired []domain.TenantRoleCode
+		desired []uuid.UUID
 	}{
-		{"grant tenant_admin", nil, []domain.TenantRoleCode{domain.RoleTenantAdmin}},
-		{"grant tenant_owner", nil, []domain.TenantRoleCode{domain.RoleTenantOwner}},
+		{"grant tenant_admin", nil, []uuid.UUID{wsAdminRoleID}},
+		{"grant tenant_owner", nil, []uuid.UUID{wsOwnerRoleID}},
 		{"revoke tenant_admin", []domain.TenantRoleCode{domain.RoleTenantAdmin}, nil},
 		{"revoke tenant_owner", []domain.TenantRoleCode{domain.RoleTenantOwner}, nil},
 	}
@@ -143,32 +195,43 @@ func TestReconcileRoles_AdminCannotChangeAdminRoles(t *testing.T) {
 
 func TestReconcileRoles_AdminMayChangeTenderAdminAlone(t *testing.T) {
 	// The target keeps tenant_admin; only tender_admin is added.
+	// desired = {wsAdminRoleID, wsTenderRoleID}: keeps admin + adds tender.
 	svc, pub := om6Service([]domain.TenantRoleCode{domain.RoleTenantAdmin})
 	granted, _, err := svc.ReconcileRoles(callerCtx("tenant_admin"), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin, domain.RoleTenderAdmin}, uuid.New())
+		[]uuid.UUID{wsAdminRoleID, wsTenderRoleID}, uuid.New())
 	require.NoError(t, err)
 	require.Len(t, granted, 1)
-	assert.Equal(t, domain.RoleTenderAdmin, granted[0].RoleCode)
+	assert.Equal(t, domain.RoleTenderAdmin, granted[0].RoleName)
 	assert.Len(t, pub.events, 1)
 }
 
 func TestReconcileRoles_OwnerMayChangeAdminRoles(t *testing.T) {
+	// current = [tender_admin], desired = [tenant_admin]: swap roles.
+	// Owner is allowed to touch any role, so both grant and revoke succeed.
 	svc, _ := om6Service([]domain.TenantRoleCode{domain.RoleTenderAdmin})
 	granted, revoked, err := svc.ReconcileRoles(callerCtx("tenant_owner"), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{wsAdminRoleID}, uuid.New())
 	require.NoError(t, err)
 	assert.Len(t, granted, 1)
 	assert.Len(t, revoked, 1)
 }
 
 func TestInvite_AdminCannotInviteIntoAdminRoles(t *testing.T) {
-	svc := buildInvitationSvc(nil, nil) // the guard runs before any repo call
-	for _, role := range []domain.TenantRoleCode{domain.RoleTenantAdmin, domain.RoleTenantOwner} {
+	// Provide a catalog so the guard can resolve role names (ADR-0009).
+	// The guard runs before any repo call.
+	svc := buildInvitationSvc(nil, nil).WithCatalog(&wsCatalog{})
+	for _, tc := range []struct {
+		role   domain.TenantRoleCode
+		roleID uuid.UUID
+	}{
+		{domain.RoleTenantAdmin, wsAdminRoleID},
+		{domain.RoleTenantOwner, wsOwnerRoleID},
+	} {
 		_, err := svc.Invite(callerCtx("tenant_admin"), uuid.New(), service.InvitationInput{
 			Email: "new@example.com", FullName: "New Person",
-			InitialTenantRoles: []domain.TenantRoleCode{role},
+			InitialTenantRoles: []uuid.UUID{tc.roleID},
 		}, uuid.New())
-		require.ErrorIs(t, err, domain.ErrInsufficientRole, role)
+		require.ErrorIs(t, err, domain.ErrInsufficientRole, tc.role)
 	}
 }
 
@@ -180,11 +243,11 @@ func lifecycleRoleRepo(target []domain.TenantRoleCode) *ruRoleRepo {
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			out := make([]domain.TenantRole, len(target))
 			for i, c := range target {
-				out[i] = domain.TenantRole{RoleCode: c}
+				out[i] = domain.TenantRole{RoleName: c}
 			}
 			return out, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 2, nil },
+		countActiveOwnersFn: func(_ context.Context, _ uuid.UUID) (int, error) { return 2, nil },
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			return nil, nil
 		},
@@ -323,9 +386,9 @@ func TestSetStatus_SuspendRecheckUnderLockSeesConcurrentAdminGrant(t *testing.T)
 	roles := &ruRoleRepo{listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 		calls++
 		if calls == 1 {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		}
-		return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}, {RoleCode: domain.RoleTenantAdmin}}, nil
+		return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}, {RoleName: domain.RoleTenantAdmin}}, nil
 	}}
 	setCalls := 0
 	m := &fakeMembershipRepo{setStatusFn: func(context.Context, uuid.UUID, uuid.UUID, domain.MembershipStatus, int64) (*domain.TenantMembership, error) {
@@ -344,13 +407,16 @@ func TestReconcileRoles_AdminRoleChangeTakesTenantLock(t *testing.T) {
 		return mem, nil
 	}}
 	tenants := &lockCountingTenants{}
-	svc := service.NewMembershipService(m, &extRoleRepo{}, nil, tenants, nil, nil, &fakeRPClient{}, nil, &rrTxRunner{pub: &rrPub{}}, nil)
+	// WithCatalog needed so the service can resolve role UUIDs → names and
+	// determine whether to take the tenant lock (ADR-0009).
+	svc := service.NewMembershipService(m, &extRoleRepo{}, nil, tenants, nil, nil, &fakeRPClient{}, nil, &rrTxRunner{pub: &rrPub{}}, nil).
+		WithCatalog(&wsCatalog{})
 
-	_, _, err := svc.ReconcileRoles(callerCtx("tenant_owner"), uuid.New(), uuid.New(), []domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+	_, _, err := svc.ReconcileRoles(callerCtx("tenant_owner"), uuid.New(), uuid.New(), []uuid.UUID{wsAdminRoleID}, uuid.New())
 	require.NoError(t, err)
 	assert.Equal(t, 1, tenants.locks, "granting tenant_admin serialises with P-7's re-check")
 
-	_, _, err = svc.ReconcileRoles(callerCtx("tenant_owner"), uuid.New(), uuid.New(), []domain.TenantRoleCode{domain.RoleTenderAdmin}, uuid.New())
+	_, _, err = svc.ReconcileRoles(callerCtx("tenant_owner"), uuid.New(), uuid.New(), []uuid.UUID{wsTenderRoleID}, uuid.New())
 	require.NoError(t, err)
 	assert.Equal(t, 1, tenants.locks, "a tender_admin-only change takes no lock")
 }

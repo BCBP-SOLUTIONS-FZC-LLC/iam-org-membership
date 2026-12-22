@@ -189,12 +189,13 @@ func buildTestFixtures(t testing.TB) *testFixtures {
 		CatalogPlans: catalogPlans,
 	}
 
+	pgRoleCatalog := &pgTestRoleCatalog{}
 	fx.Provisioning = service.NewProvisioningService(
 		tenants, memberships, roles, deptMems, labels,
 		tenantDepts, catalogDepts, catalogPlans,
 		txRunner, nil, // cache=nil (advisory)
 		&fakeRealmProvisioner{}, // no-op RP client
-	)
+	).WithCatalog(pgRoleCatalog)
 	fx.TokenService = &fakeTokenServiceClient{}
 	fx.DeptMembership = service.NewDeptMembershipService(
 		deptMems, memberships, tenantDepts, catalogDepts, nil, // delegationCheck: unused in these tests
@@ -208,10 +209,10 @@ func buildTestFixtures(t testing.TB) *testFixtures {
 		memberships, roles, deptMems, tenants, invitations, nil, // cache
 		&fakeRealmProvisioner{}, &fakeWorkflow{},
 		txRunner, nil,
-	).WithTokenServiceClient(fx.TokenService)
+	).WithTokenServiceClient(fx.TokenService).WithCatalog(pgRoleCatalog)
 	fx.Operator = service.NewOperatorService(
 		tenants, roles, memberships, nil, txRunner,
-	)
+	).WithCatalog(pgRoleCatalog)
 	// RP client is injected via fx.RP so individual tests can override
 	// behaviour (fx.RP.PatchRealmConfigFailNext = true) or inspect calls
 	// (fx.RP.CreateInvitedUserCalls) — shared across every service that
@@ -220,7 +221,7 @@ func buildTestFixtures(t testing.TB) *testFixtures {
 	fx.Invitation = service.NewInvitationService(
 		invitations, memberships, roles, deptMems, tenants,
 		fx.RP, nil, txRunner, nil, 7,
-	).WithTokenServiceClient(fx.TokenService)
+	).WithTokenServiceClient(fx.TokenService).WithCatalog(pgRoleCatalog)
 	fx.AuthZ = service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, nil)
 	fx.Tenant = service.NewTenantService(tenants, nil, fx.RP).WithTxRunner(txRunner)
 	fx.auditEnq = auditEnq
@@ -233,6 +234,55 @@ func buildTestFixtures(t testing.TB) *testFixtures {
 
 	return fx
 }
+
+// pgTestRoleCatalog provides stable, non-nil role UUIDs for the postgres
+// integration test layer (ADR-0009). These UUIDs are used wherever a service
+// call requires a real role UUID so that chk_tr_role_id_not_nil is satisfied.
+var (
+	pgOwnerRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000001")
+	pgAdminRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000002")
+	pgTenderRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000003")
+	pgMemberRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000004")
+)
+
+type pgTestRoleCatalog struct{}
+
+func (*pgTestRoleCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return []domain.CatalogRole{
+		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true, RequiresMFA: true},
+		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true, RequiresMFA: true},
+		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true, RequiresMFA: false},
+		{ID: pgMemberRoleID, Name: "member", IsActive: true, RequiresMFA: false},
+	}, nil
+}
+func (*pgTestRoleCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
+	for _, r := range []domain.CatalogRole{
+		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true, RequiresMFA: true},
+		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true, RequiresMFA: true},
+		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true, RequiresMFA: false},
+		{ID: pgMemberRoleID, Name: "member", IsActive: true, RequiresMFA: false},
+	} {
+		if r.ID == roleID {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+func (*pgTestRoleCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
+	for _, r := range []domain.CatalogRole{
+		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true},
+		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true},
+		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true},
+		{ID: pgMemberRoleID, Name: "member", IsActive: true},
+	} {
+		if r.Name == name {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*pgTestRoleCatalog)(nil)
 
 // fakeCatalogDepartments is an in-memory stand-in for the departments that
 // used to live in this service's own `departments` table (dropped per

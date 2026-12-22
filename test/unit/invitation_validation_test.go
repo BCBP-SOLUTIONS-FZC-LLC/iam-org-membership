@@ -11,21 +11,38 @@ import (
 	"testing"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func buildInvSvcForValidation() *service.InvitationService {
-	return buildInvitationSvc(nil, nil)
+// invEmptyCatalog is a RoleCatalogReader that returns no roles, so any role
+// UUID is unknown → validation rejects it (simulates "role not in catalog").
+type invEmptyCatalog struct{}
+
+func (c *invEmptyCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return nil, nil
+}
+func (c *invEmptyCatalog) RoleByID(_ context.Context, _, _ uuid.UUID) (*domain.CatalogRole, error) {
+	return nil, nil
+}
+func (c *invEmptyCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, _ string) (*domain.CatalogRole, error) {
+	return nil, nil
 }
 
-func invInput(email, fullName string, roles ...domain.TenantRoleCode) service.InvitationInput {
+var _ port.RoleCatalogReader = (*invEmptyCatalog)(nil)
+
+func buildInvSvcForValidation() *service.InvitationService {
+	return buildInvitationSvc(nil, nil).WithCatalog(&invEmptyCatalog{})
+}
+
+func invInput(email, fullName string, roleIDs ...uuid.UUID) service.InvitationInput {
 	return service.InvitationInput{
 		Email:              email,
 		FullName:           fullName,
-		InitialTenantRoles: roles,
+		InitialTenantRoles: roleIDs,
 	}
 }
 
@@ -96,10 +113,10 @@ func TestInvite_FullNameMissing(t *testing.T) {
 func TestInvite_MemberRoleRejected(t *testing.T) {
 	svc := buildInvSvcForValidation()
 	_, err := svc.Invite(context.Background(), uuid.New(),
-		invInput("user@example.com", "Test User", domain.RoleMember), uuid.New())
+		invInput("user@example.com", "Test User", uuid.New()), uuid.New())
 
 	var de *domain.DomainError
 	require.ErrorAs(t, err, &de)
-	assert.Equal(t, "validation_error", de.Code)
+	assert.Equal(t, "invalid_role", de.Code)
 	assert.Equal(t, "invalid_role", de.Details["code"])
 }

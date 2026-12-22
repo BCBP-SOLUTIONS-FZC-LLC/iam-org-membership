@@ -46,7 +46,7 @@ func TestInvite_RequiredActions_TenantAdminGrant_AddsConfigureTOTP(t *testing.T)
 	_, err := fx.Invitation.Invite(withSystemAndTenant(ctx, tenantID), tenantID, service.InvitationInput{
 		Email:              "admin@example.com",
 		FullName:           "New Admin",
-		InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenantAdmin},
+		InitialTenantRoles: []uuid.UUID{pgOwnerRoleID},
 	}, actorID)
 	require.NoError(t, err)
 

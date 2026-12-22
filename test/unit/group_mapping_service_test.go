@@ -19,6 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// gmTenantAdminRoleID is a fixed UUID used in GTRM tests to identify tenant_admin.
+var gmTenantAdminRoleID = uuid.MustParse("22222222-0000-0000-0000-000000000001")
+
 // ── fakes ──────────────────────────────────────────────────────────────────
 
 // fakeGMClient is a controllable port.GroupMappingClient for unit tests.
@@ -151,16 +154,16 @@ func (f *fakeTenantRoleRepo) Grant(ctx context.Context, r *domain.TenantRole) (*
 	}
 	return r, nil
 }
-func (f *fakeTenantRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (f *fakeTenantRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *fakeTenantRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) {
+func (f *fakeTenantRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
 	return 0, nil
 }
-func (f *fakeTenantRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return f.CountActiveOwners(ctx, tenantID)
+func (f *fakeTenantRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
-func (f *fakeTenantRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (f *fakeTenantRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (f *fakeTenantRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -709,8 +712,8 @@ func TestGroupMappingService_AssignFromGroups_TenantRoleMemberSkipped(t *testing
 				DeptRoleMappings: []port.ResolvedDeptRoleMapping{},
 				// Two tenant role mappings: one "member" (must be skipped), one "tenant_admin" (must be granted).
 				TenantRoleMappings: []port.ResolvedTenantRoleMapping{
-					{KeycloakGroupName: "eng", RoleCode: domain.RoleMember},      // TR-7: skip
-					{KeycloakGroupName: "eng", RoleCode: domain.RoleTenantAdmin}, // should be granted
+					{KeycloakGroupName: "eng", RoleID: uuid.Nil, RoleName: domain.RoleMember},                 // TR-7: skip
+					{KeycloakGroupName: "eng", RoleID: gmTenantAdminRoleID, RoleName: domain.RoleTenantAdmin}, // should be granted
 				},
 			}, nil
 		},
@@ -726,7 +729,7 @@ func TestGroupMappingService_AssignFromGroups_TenantRoleMemberSkipped(t *testing
 	// "member" is skipped; "tenant_admin" is granted.
 	assert.Equal(t, 1, grantCount, "only non-member roles should be granted")
 	assert.Len(t, got.GrantedTenantRoles, 1)
-	assert.Equal(t, domain.RoleTenantAdmin, got.GrantedTenantRoles[0])
+	assert.Equal(t, gmTenantAdminRoleID, got.GrantedTenantRoles[0])
 }
 
 // TestGroupMappingService_AssignFromGroups_TenantRoleDedup covers line 129
@@ -740,7 +743,7 @@ func TestGroupMappingService_AssignFromGroups_TenantRoleAlreadyHeld(t *testing.T
 	roles := &fakeTenantRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			// User already holds tenant_admin.
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleID: gmTenantAdminRoleID, RoleName: domain.RoleTenantAdmin}}, nil
 		},
 		grantFn: func(_ context.Context, r *domain.TenantRole) (*domain.TenantRole, error) {
 			grantCount++
@@ -754,7 +757,7 @@ func TestGroupMappingService_AssignFromGroups_TenantRoleAlreadyHeld(t *testing.T
 				DeptMappings:     []port.ResolvedDeptMapping{},
 				DeptRoleMappings: []port.ResolvedDeptRoleMapping{},
 				TenantRoleMappings: []port.ResolvedTenantRoleMapping{
-					{KeycloakGroupName: "eng", RoleCode: domain.RoleTenantAdmin},
+					{KeycloakGroupName: "eng", RoleID: gmTenantAdminRoleID, RoleName: domain.RoleTenantAdmin},
 				},
 			}, nil
 		},

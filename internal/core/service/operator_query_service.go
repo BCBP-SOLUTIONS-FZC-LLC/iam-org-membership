@@ -131,7 +131,7 @@ func (s *OperatorQueryService) ListActiveMembers(ctx context.Context, tenantID u
 	}
 	byUser := make(map[uuid.UUID][]domain.TenantRoleCode, len(ids))
 	for _, tr := range granted {
-		byUser[tr.UserID] = append(byUser[tr.UserID], tr.RoleCode)
+		byUser[tr.UserID] = append(byUser[tr.UserID], tr.RoleName)
 	}
 	for i, m := range active {
 		out.Items[i] = domain.OperatorMemberListItem{

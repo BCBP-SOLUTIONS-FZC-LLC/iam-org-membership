@@ -208,14 +208,14 @@ func TestTenantRoleGrant_Idempotent(t *testing.T) {
 	roles := pgadapter.NewTenantRoleRepository(appPool)
 	first, err := roles.Grant(tctx, &domain.TenantRole{
 		TenantID: tenantID, UserID: userID, TenantMembershipID: mem.ID,
-		RoleCode: domain.RoleTenderAdmin, GrantedBy: uuid.Nil,
+		RoleID: uuid.Nil, RoleName: domain.RoleTenderAdmin, GrantedBy: uuid.Nil,
 	})
 	require.NoError(t, err)
 
 	// Second grant — LLD §5.4 O-7 line 2069 mandates ON CONFLICT DO NOTHING.
 	second, err := roles.Grant(tctx, &domain.TenantRole{
 		TenantID: tenantID, UserID: userID, TenantMembershipID: mem.ID,
-		RoleCode: domain.RoleTenderAdmin, GrantedBy: uuid.Nil,
+		RoleID: uuid.Nil, RoleName: domain.RoleTenderAdmin, GrantedBy: uuid.Nil,
 	})
 	require.NoError(t, err, "B2: replay must be idempotent, not raw 23505")
 	assert.Equal(t, first.ID, second.ID)

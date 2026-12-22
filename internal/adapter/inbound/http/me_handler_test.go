@@ -55,7 +55,7 @@ func TestSessionContext_ReturnsCallerContext(t *testing.T) {
 	tenantID, userID, deptID := uuid.New(), uuid.New(), uuid.New()
 	reader := &fakeSessionContextReader{sc: &service.SessionContext{
 		TenantID:            tenantID,
-		Roles:               []domain.TenantRoleCode{domain.RoleMember, domain.RoleTenantAdmin},
+		Roles:               []domain.TenantRoleView{{RoleName: domain.RoleMember}, {RoleName: domain.RoleTenantAdmin}},
 		Departments:         []domain.DeptMembershipView{{DepartmentID: deptID, Code: "legal", RoleLevel: domain.DeptReviewer}},
 		Plan:                domain.PlanPro,
 		FeatureFlags:        []string{"ai_drafting", "read_only"},

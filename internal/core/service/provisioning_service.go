@@ -26,6 +26,7 @@ type ProvisioningService struct {
 	tenantDepts port.TenantDepartmentRepository
 	depts       port.DepartmentCatalogReader
 	plans       port.PlanCatalogReader
+	catalog     port.RoleCatalogReader // ADR-0009 — optional (fail-open)
 	txRunner    port.TxRunner
 	cache       port.Cache
 	rp          port.RealmProvisionerClient
@@ -92,6 +93,27 @@ func (s *ProvisioningService) WithParkedEvents(store port.ParkedTenantEventStore
 func (s *ProvisioningService) WithTrialLedger(ledger port.TrialSignupLedgerRepository) *ProvisioningService {
 	s.trialLedger = ledger
 	return s
+}
+
+// WithCatalog wires the ADR-0009 RoleCatalogReader used to look up owner role
+// UUIDs by name. Optional (fail-open): when nil, ownerRoleID returns uuid.Nil.
+func (s *ProvisioningService) WithCatalog(c port.RoleCatalogReader) *ProvisioningService {
+	s.catalog = c
+	return s
+}
+
+// ownerRoleID resolves the UUID of the "tenant_owner" platform default role
+// from the role catalog (ADR-0009). Returns uuid.Nil on any failure so callers
+// that need a best-effort check can still proceed (fail-open).
+func (s *ProvisioningService) ownerRoleID(ctx context.Context, tenantID uuid.UUID) uuid.UUID {
+	if s.catalog == nil {
+		return uuid.Nil
+	}
+	role, err := s.catalog.FindRoleByName(ctx, tenantID, domain.RoleTenantOwner)
+	if err != nil || role == nil {
+		return uuid.Nil
+	}
+	return role.ID
 }
 
 type TrialSignupInput struct {
@@ -316,12 +338,21 @@ func (s *ProvisioningService) TrialSignup(ctx context.Context, req TrialSignupIn
 			return err
 		}
 
-		// 5) Grant tenant_owner role.
+		// 5) Grant tenant_owner role. The role UUID is mandatory — if the catalog
+		// is unavailable we must fail rather than store uuid.Nil (which the DB
+		// would reject via chk_tr_role_id_not_nil, and which would leave the
+		// tenant with no resolvable owner in I-8). MIG-10-equivalent: fail hard.
+		ownerRoleID := s.ownerRoleID(ctx, req.TenantID)
+		if ownerRoleID == uuid.Nil {
+			return domain.NewError(domain.ErrCatalogUnavailable,
+				"cannot provision tenant: tenant_owner role UUID unavailable from Catalog (CAT-I3 unreachable)")
+		}
 		if _, err := s.roles.Grant(txCtx, &domain.TenantRole{
 			TenantID:           req.TenantID,
 			UserID:             req.OwnerUserID,
 			TenantMembershipID: mem.ID,
-			RoleCode:           domain.RoleTenantOwner,
+			RoleID:             ownerRoleID,
+			RoleName:           domain.RoleTenantOwner,
 			GrantedBy:          req.OwnerUserID,
 		}); err != nil {
 			return err
@@ -358,7 +389,7 @@ func (s *ProvisioningService) TrialSignup(ctx context.Context, req TrialSignupIn
 				Subject: req.OwnerUserID.String(), Actor: "iam-system",
 				Data: domain.TenantRoleGrantedPayload{
 					UserID: req.OwnerUserID, TenantID: req.TenantID,
-					RoleCode: domain.RoleTenantOwner, ActorID: req.OwnerUserID,
+					RoleID: ownerRoleID, RoleName: domain.RoleTenantOwner, ActorID: req.OwnerUserID,
 				},
 			}); err != nil {
 				return err
@@ -441,6 +472,7 @@ func (s *ProvisioningService) SetMembershipStatus(ctx context.Context, tenantID,
 		// escalate exactly as I-5 does: lock the tenant row (BUG-6/TM-13, same
 		// lock order as I-5, P-7 and P-8), suspend, then recount active owners
 		// and set ownerless_since in the same tx.
+		ownerRID := s.ownerRoleID(ctx, tenantID)
 		err = s.txRunner.RunInTx(gucCtx, func(txCtx context.Context) error {
 			escalated = false
 			if s.tenants != nil {
@@ -458,7 +490,7 @@ func (s *ProvisioningService) SetMembershipStatus(ctx context.Context, tenantID,
 					return rerr
 				}
 				for _, tr := range trs {
-					if tr.RoleCode == domain.RoleTenantOwner {
+					if tr.RoleName == domain.RoleTenantOwner {
 						wasActiveOwner = true
 						break
 					}
@@ -472,7 +504,7 @@ func (s *ProvisioningService) SetMembershipStatus(ctx context.Context, tenantID,
 			}
 			mem = m
 			if wasActiveOwner && s.tenants != nil {
-				ownerRemaining, cerr := s.roles.CountActiveOwnersActive(txCtx, tenantID)
+				ownerRemaining, cerr := s.roles.CountActiveOwnersActive(txCtx, tenantID, ownerRID)
 				if cerr != nil {
 					return cerr
 				}
@@ -533,6 +565,7 @@ func (s *ProvisioningService) DeleteMember(ctx context.Context, tenantID, userID
 	g.TenantID = tenantID.String()
 	gucCtx := pgcommon.WithGUCSet(ctx, g)
 
+	ownerRID := s.ownerRoleID(ctx, tenantID)
 	escalated := false
 	err := s.txRunner.RunInTx(gucCtx, func(txCtx context.Context) error {
 		escalated = false
@@ -573,7 +606,7 @@ func (s *ProvisioningService) DeleteMember(ctx context.Context, tenantID, userID
 			return err
 		}
 		for _, tr := range trs {
-			if tr.RoleCode == domain.RoleTenantOwner {
+			if tr.RoleName == domain.RoleTenantOwner {
 				wasOwner = true
 				break
 			}
@@ -592,7 +625,7 @@ func (s *ProvisioningService) DeleteMember(ctx context.Context, tenantID, userID
 					Type: domain.EventTenantRoleRevoked, TenantID: tenantID,
 					Subject: userID.String(), Actor: "iam-system",
 					Data: domain.TenantRoleRevokedPayload{
-						UserID: userID, TenantID: tenantID, RoleCode: r.RoleCode, ActorID: uuid.Nil,
+						UserID: userID, TenantID: tenantID, RoleID: r.RoleID, RoleName: r.RoleName, ActorID: uuid.Nil,
 					},
 				}); err != nil {
 					return err
@@ -651,7 +684,7 @@ func (s *ProvisioningService) DeleteMember(ctx context.Context, tenantID, userID
 		// BUG-9: count only owners whose membership is active; a suspended
 		// owner left behind does not stop the escalation.
 		if wasOwner {
-			ownerRemaining, err := s.roles.CountActiveOwnersActive(txCtx, tenantID)
+			ownerRemaining, err := s.roles.CountActiveOwnersActive(txCtx, tenantID, ownerRID)
 			if err != nil {
 				return err
 			}

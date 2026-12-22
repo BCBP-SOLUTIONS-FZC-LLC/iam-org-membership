@@ -53,6 +53,10 @@ const (
 	// after every CAT-5 plan PATCH (CAT-GAP-004).
 	eventPlanCatalogChanged = "PlanCatalogChanged"
 
+	// eventRoleCatalogChanged is emitted by iam-catalog-admin after CAT-R1/CAT-R3
+	// role create/update/retire (ADR-0009). Clears om:roles:{tenant_id} and stale key.
+	eventRoleCatalogChanged = "RoleCatalogChanged"
+
 	// om:departments cache keys — must match cache_keys.go values exactly.
 	omDepartmentsKey      = "om:departments"
 	omDepartmentsStaleKey = "om:departments:stale"
@@ -96,7 +100,7 @@ func NewCatalogConsumer(cache port.Cache, inbox port.Inbox, log port.Logger) *Ca
 // Handle implements events.Handler for catalog-orgm-q.
 func (c *CatalogConsumer) Handle(ctx context.Context, env events.Envelope[json.RawMessage]) error {
 	switch env.Type {
-	case eventDepartmentCatalogChanged, eventPlanCatalogChanged:
+	case eventDepartmentCatalogChanged, eventPlanCatalogChanged, eventRoleCatalogChanged:
 	default:
 		return ackUnknown(ctx, c.inbox, c.log, catalogConsumerName, env)
 	}
@@ -106,8 +110,11 @@ func (c *CatalogConsumer) Handle(ctx context.Context, env events.Envelope[json.R
 		return fmt.Errorf("catalog consumer: invalid event id %q: %w", env.ID, err)
 	}
 
-	if env.Type == eventPlanCatalogChanged {
+	switch env.Type {
+	case eventPlanCatalogChanged:
 		return c.handlePlanChanged(ctx, env)
+	case eventRoleCatalogChanged:
+		return c.handleRoleChanged(ctx, env)
 	}
 	c.clearDepartments(ctx, env)
 	return nil
@@ -145,6 +152,44 @@ func (c *CatalogConsumer) handlePlanChanged(ctx context.Context, env events.Enve
 		metrics.IncCatalogCacheInvalidated()
 		c.log.InfoContext(txCtx, "catalog consumer: plan catalog changed — cleared om:plans and retired cached I-8 projections",
 			"event_id", env.ID, "plans", plans)
+		return nil
+	})
+}
+
+// roleCatalogChangedPayload is the subset of Catalog's RoleCatalogChanged
+// payload this consumer reads (ADR-0009).
+type roleCatalogChangedPayload struct {
+	TenantID string `json:"tenant_id"`
+}
+
+// handleRoleChanged invalidates om:roles:{tenant_id} and its stale key so the
+// next RoleCatalogReader call fetches fresh data from CAT-I3. Uses processOnce
+// (inbox dedup) to prevent thundering-herd Catalog calls on redelivery bursts.
+func (c *CatalogConsumer) handleRoleChanged(ctx context.Context, env events.Envelope[json.RawMessage]) error {
+	var payload roleCatalogChangedPayload
+	if len(env.Payload) > 0 {
+		_ = json.Unmarshal(env.Payload, &payload)
+	}
+	tenantID, _ := uuid.Parse(payload.TenantID) // parse failure → uuid.Nil
+	if tenantID == uuid.Nil {
+		c.log.WarnContext(ctx, "catalog consumer: RoleCatalogChanged missing or invalid tenant_id — skipping cache eviction",
+			"event_id", env.ID, "raw_tenant_id", payload.TenantID)
+		return nil // ack — no tenant to evict for
+	}
+	primaryKey := fmt.Sprintf("om:roles:%s", tenantID)
+	staleKey := fmt.Sprintf("om:roles:stale:%s", tenantID)
+	return processOnce(ctx, c.inbox, catalogConsumerName, env, func(txCtx context.Context) error {
+		// Cache delete is best-effort: a failure self-heals within the 600 s TTL.
+		// processOnce provides the inbox dedup that prevents thundering-herd on
+		// redelivery bursts (the inbox is claimed even if the delete is a no-op).
+		if err := c.cache.Delete(txCtx, primaryKey, staleKey); err != nil {
+			c.log.WarnContext(txCtx, "catalog consumer: failed to clear om:roles cache — will self-heal on TTL expiry",
+				"event_type", env.Type, "tenant_id", tenantID, "event_id", env.ID, "error", err)
+			return nil // ack the message; next CAT-I3 round-trip will re-populate
+		}
+		metrics.IncCatalogCacheInvalidated()
+		c.log.InfoContext(txCtx, "catalog consumer: cleared role catalog cache",
+			"event_type", env.Type, "tenant_id", tenantID, "event_id", env.ID)
 		return nil
 	})
 }

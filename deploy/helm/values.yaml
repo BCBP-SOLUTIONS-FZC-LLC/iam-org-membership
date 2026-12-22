@@ -450,11 +450,13 @@ workflowCallers:
     kubernetes.io/metadata.name: workflow-app
   podSelector: {}   # {} = any Workflow pod in that namespace
 
-# Tender Service — I-20 GET /api/v1/internal/tenants/:id/departments only
-# (department-name lookup for workflow node assignment, Tender HLD §14.1).
+# Tender Service — I-19 GET /api/v1/internal/tenants/:id/members/:user_id/eligibility
+# (assignee eligibility check, §7.3.32/§16.4), I-20 GET .../departments
+# (department-name lookup, Tender HLD §14.1), I-22 GET .../owner-contact.
 # NetworkPolicy: admits pods in the tender-management namespace to the API port.
 # Istio AuthorizationPolicy (commercialCallers.istio.enabled): a rule for the
-# tender-management namespace limited to GET */departments (suffix match; CD-19).
+# tender-management namespace limited to GET */eligibility, */departments,
+# */owner-contact (suffix match; CD-19).
 tenderCaller:
   enabled: false   # base default; set true in env-specific values files
   namespace: tender-management

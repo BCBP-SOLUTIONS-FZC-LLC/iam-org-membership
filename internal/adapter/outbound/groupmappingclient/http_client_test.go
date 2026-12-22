@@ -27,6 +27,7 @@ import (
 func TestResolveGroups_Happy(t *testing.T) {
 	tenantID := uuid.New()
 	deptID := uuid.New()
+	tenderAdminRoleID := uuid.New()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "/internal/tenants/"+tenantID.String()+"/group-resolution", r.URL.Path)
@@ -48,7 +49,7 @@ func TestResolveGroups_Happy(t *testing.T) {
 				{"keycloak_group_name": "eng-team", "role_code": "reviewer"},
 			},
 			"tenant_role_mappings": []map[string]any{
-				{"keycloak_group_name": "tender-admins", "role_code": "tender_admin"},
+				{"keycloak_group_name": "tender-admins", "role_id": tenderAdminRoleID.String(), "role_name": domain.RoleTenderAdmin},
 			},
 		})
 	}))
@@ -63,7 +64,7 @@ func TestResolveGroups_Happy(t *testing.T) {
 	require.Len(t, res.DeptRoleMappings, 1)
 	assert.Equal(t, domain.DeptReviewer, res.DeptRoleMappings[0].RoleCode)
 	require.Len(t, res.TenantRoleMappings, 1)
-	assert.Equal(t, domain.RoleTenderAdmin, res.TenantRoleMappings[0].RoleCode)
+	assert.Equal(t, domain.RoleTenderAdmin, res.TenantRoleMappings[0].RoleName)
 }
 
 func TestResolveGroups_EmptyDimensionsAreNonNilSlices(t *testing.T) {

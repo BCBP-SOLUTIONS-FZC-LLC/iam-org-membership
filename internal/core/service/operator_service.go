@@ -30,6 +30,7 @@ type OperatorService struct {
 	memBs    port.MembershipRepository
 	cache    port.Cache
 	txRunner port.TxRunner
+	catalog  port.RoleCatalogReader // ADR-0009 — optional (fail if nil on ReassignOwner)
 }
 
 func NewOperatorService(
@@ -41,6 +42,25 @@ func NewOperatorService(
 		tenants:  tenants,
 		tenRoles: roles, memBs: memberships, cache: cache, txRunner: txRunner,
 	}
+}
+
+// WithCatalog injects the RoleCatalogReader so ReassignOwner can resolve
+// the tenant_owner role UUID (ADR-0009). Without it, ReassignOwner returns
+// ErrCatalogUnavailable rather than storing uuid.Nil as the role_id.
+func (s *OperatorService) WithCatalog(c port.RoleCatalogReader) *OperatorService {
+	s.catalog = c
+	return s
+}
+
+func (s *OperatorService) ownerRoleID(ctx context.Context, tenantID uuid.UUID) uuid.UUID {
+	if s.catalog == nil {
+		return uuid.Nil
+	}
+	r, err := s.catalog.FindRoleByName(ctx, tenantID, domain.RoleTenantOwner)
+	if err != nil || r == nil {
+		return uuid.Nil
+	}
+	return r.ID
 }
 
 // ── O-4 Feature flags on a tenant ──────────────────────────────────────
@@ -278,6 +298,12 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 	if err != nil || mem.Status != domain.MembershipActive {
 		return nil, domain.NewError(domain.ErrInvalidOwnerCandidate, "new owner is not an active member")
 	}
+	// Resolve tenant_owner UUID before the tx — mandatory, cannot store uuid.Nil.
+	ownerRoleID := s.ownerRoleID(ctx, tenantID)
+	if ownerRoleID == uuid.Nil {
+		return nil, domain.NewError(domain.ErrCatalogUnavailable,
+			"cannot reassign owner: tenant_owner role UUID unavailable from Catalog (CAT-I3 unreachable)")
+	}
 	// Grant tenant_owner, clear ownerless_since, and emit TenantRoleGranted
 	// in one tx via the TxRunner (which injects an EventPublisher into ctx
 	// so outbox events land atomically per CONS-1). LLD §5.4 O-7 step 5
@@ -286,7 +312,7 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 	err = s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		granted, gerr := s.tenRoles.Grant(txCtx, &domain.TenantRole{
 			TenantID: tenantID, UserID: newOwnerUserID,
-			TenantMembershipID: mem.ID, RoleCode: domain.RoleTenantOwner, GrantedBy: actorID,
+			TenantMembershipID: mem.ID, RoleID: ownerRoleID, RoleName: domain.RoleTenantOwner, GrantedBy: actorID,
 		})
 		if gerr != nil {
 			return gerr
@@ -302,7 +328,7 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 				Subject: newOwnerUserID.String(), Actor: actorID.String(),
 				Data: domain.TenantRoleGrantedPayload{
 					UserID: newOwnerUserID, TenantID: tenantID,
-					RoleCode: domain.RoleTenantOwner, ActorID: actorID,
+					RoleID: ownerRoleID, RoleName: domain.RoleTenantOwner, ActorID: actorID,
 				},
 			}); err != nil {
 				return err
@@ -333,7 +359,7 @@ func (s *OperatorService) ActiveRoleCodes(ctx context.Context, tenantID, userID 
 	}
 	codes := make([]domain.TenantRoleCode, len(roles))
 	for i, r := range roles {
-		codes[i] = r.RoleCode
+		codes[i] = r.RoleName
 	}
 	return codes, nil
 }

@@ -34,16 +34,12 @@ func NewTenantRosterService(roster port.TenantRosterReader, tenants port.TenantR
 }
 
 // ListMembers returns one page of active member user ids. The filter is
-// validated first: tenant_role and department_id are mutually exclusive
-// (400 conflicting_member_filters) and tenant_role must be elevated
-// (400 invalid_tenant_role). 404 tenant_not_found for an unknown or
+// validated first: role_id and department_id are mutually exclusive
+// (400 conflicting_member_filters). 404 tenant_not_found for an unknown or
 // offboarded tenant; that answer is never cached.
 func (s *TenantRosterService) ListMembers(ctx context.Context, tenantID uuid.UUID, f domain.TenantMemberFilter, cursor *domain.TenantMemberCursor, limit int) (*domain.TenantMemberPage, error) {
-	if f.TenantRole != "" && f.DepartmentID != nil {
-		return nil, operatorValidation("conflicting_member_filters", "tenant_role and department_id are mutually exclusive")
-	}
-	if f.TenantRole != "" && !f.TenantRole.IsElevated() {
-		return nil, operatorValidation("invalid_tenant_role", "tenant_role must be one of tenant_owner, tenant_admin, tender_admin")
+	if f.RoleID != nil && f.DepartmentID != nil {
+		return nil, operatorValidation("conflicting_member_filters", "role_id and department_id are mutually exclusive")
 	}
 	if f.DepartmentID != nil && *f.DepartmentID == uuid.Nil {
 		return nil, operatorValidation("invalid_uuid", "department_id is not a valid UUID")
@@ -101,9 +97,9 @@ func pageRoster(members []domain.RosterMember, f domain.TenantMemberFilter, curs
 
 func rosterMatches(m domain.RosterMember, f domain.TenantMemberFilter) bool {
 	switch {
-	case f.TenantRole != "":
+	case f.RoleID != nil:
 		for _, r := range m.Roles {
-			if r == f.TenantRole {
+			if r == *f.RoleID {
 				return true
 			}
 		}

@@ -245,7 +245,7 @@ func TestOperator_ReassignOwner_TxError_Propagates(t *testing.T) {
 	}
 
 	svc := service.NewOperatorService(tenantRepo, noOwnerRoleRepo{}, memRepo, nil,
-		&passthroughTxRunner{runErr: txErr})
+		&passthroughTxRunner{runErr: txErr}).WithCatalog(&unitOwnerCatalog{})
 
 	_, err := svc.ReassignOwner(context.Background(), tenantID, newOwnerID, uuid.New())
 

@@ -26,3 +26,24 @@ type PlanCatalogReader interface {
 	Plans(ctx context.Context) ([]domain.Plan, error)
 	PlanByCode(ctx context.Context, code domain.TenantPlan) (*domain.Plan, error)
 }
+
+// RoleCatalogReader is the domain-typed, cache-aware read surface over the
+// Catalog roles table (ADR-0009 Option C). Implemented by service.CatalogService.
+// Cache key: om:roles:{tenant_id} (600 s primary, 24 h stale-if-error).
+// Source: CAT-I3 GET /api/v1/internal/roles?tenant_id=<uuid>.
+// Returns platform defaults (tenant_id IS NULL) plus any tenant custom roles.
+type RoleCatalogReader interface {
+	// Roles returns all roles visible to tenantID (platform defaults + tenant
+	// custom). Used for ReconcileRoles validation, I-10 JIT secondary check,
+	// and I-8 role-name resolution.
+	Roles(ctx context.Context, tenantID uuid.UUID) ([]domain.CatalogRole, error)
+
+	// RoleByID scans the om:roles cache for the given UUID.
+	// Returns (nil, nil) when not found.
+	RoleByID(ctx context.Context, tenantID, roleID uuid.UUID) (*domain.CatalogRole, error)
+
+	// FindRoleByName scans the om:roles cache for the given name (case-sensitive).
+	// Used by TM-8 owner guards to locate the tenant_owner role UUID without
+	// hardcoding it. Returns (nil, nil) when not found.
+	FindRoleByName(ctx context.Context, tenantID uuid.UUID, name string) (*domain.CatalogRole, error)
+}

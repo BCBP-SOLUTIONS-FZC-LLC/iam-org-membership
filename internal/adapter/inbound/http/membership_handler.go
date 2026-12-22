@@ -220,26 +220,30 @@ func (h *MembershipHandler) ReconcileRoles(c *gin.Context) {
 		return
 	}
 	rc, _ := requestctx.FromContext(c.Request.Context())
-	desired := make([]domain.TenantRoleCode, len(req.Roles))
-	for i, code := range req.Roles {
-		desired[i] = domain.TenantRoleCode(code)
+	// ADR-0009: roles are now UUIDs from the Catalog roles table.
+	desired := make([]uuid.UUID, 0, len(req.Roles))
+	seen := map[uuid.UUID]struct{}{}
+	for _, raw := range req.Roles {
+		id, perr := uuid.Parse(raw)
+		if perr != nil {
+			HandleError(c, domain.NewError(domain.ErrInvalidRole, "roles must be valid UUIDs").
+				WithDetails(map[string]any{"code": "invalid_role", "value": raw}))
+			return
+		}
+		if _, dup := seen[id]; !dup {
+			desired = append(desired, id)
+			seen[id] = struct{}{}
+		}
 	}
 	_, _, err = h.svc.ReconcileRoles(c.Request.Context(), tenantID, userID, desired, rc.UserID)
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
-	// P28-1: full-replacement — the post-reconcile elevated role set exactly
-	// matches the request body, deduped (uq_tenant_roles_active already
-	// collapses a duplicate role_code to one stored row) and sorted for a
-	// deterministic response.
-	roleSet := make(map[string]struct{}, len(req.Roles))
-	for _, r := range req.Roles {
-		roleSet[r] = struct{}{}
-	}
-	finalRoles := make([]string, 0, len(roleSet))
-	for r := range roleSet {
-		finalRoles = append(finalRoles, r)
+	// P28-1: return the deduped, sorted UUID strings back to the caller.
+	finalRoles := make([]string, len(desired))
+	for i, id := range desired {
+		finalRoles[i] = id.String()
 	}
 	sort.Strings(finalRoles)
 	c.JSON(http.StatusOK, RolesReconcileResponse{
@@ -469,9 +473,7 @@ func pageItemsToResponse(items []domain.MembershipListItem) []MemberItemResponse
 
 func memberItemToResponse(it domain.MembershipListItem) MemberItemResponse {
 	codes := make([]string, len(it.TenantRoles))
-	for i, r := range it.TenantRoles {
-		codes[i] = string(r)
-	}
+	copy(codes, it.TenantRoles)
 	deps := make([]DeptMemberView, len(it.Departments))
 	for i, d := range it.Departments {
 		deps[i] = DeptMemberView{DepartmentID: d.DepartmentID, Level: string(d.RoleLevel)}
@@ -489,7 +491,7 @@ func memberItemToResponse(it domain.MembershipListItem) MemberItemResponse {
 func rolesToWire(rs []domain.TenantRole) []string {
 	out := make([]string, len(rs))
 	for i, r := range rs {
-		out[i] = string(r.RoleCode)
+		out[i] = r.RoleID.String()
 	}
 	return out
 }

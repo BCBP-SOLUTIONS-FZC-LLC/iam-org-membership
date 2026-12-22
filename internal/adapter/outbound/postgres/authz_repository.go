@@ -57,8 +57,8 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 				t.feature_flags,
 				COALESCE(
 					to_json(
-						array_agg(DISTINCT tr.role_code ORDER BY tr.role_code)
-						FILTER (WHERE tr.role_code IS NOT NULL)
+						array_agg(DISTINCT tr.role_id ORDER BY tr.role_id)
+						FILTER (WHERE tr.role_id IS NOT NULL)
 					),
 					'[]'::json
 				) AS roles,
@@ -110,14 +110,18 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 			return err
 		}
 
-		// Unmarshal roles: JSON array of strings e.g. ["tenant_admin","tender_admin"]
+		// Unmarshal roles: JSON array of UUID strings e.g. ["550e8400-...","..."]
 		var roleStrs []string
 		if err := json.Unmarshal(rolesJSON, &roleStrs); err != nil {
 			return err
 		}
-		roles := make([]domain.TenantRoleCode, len(roleStrs))
-		for i, rc := range roleStrs {
-			roles[i] = domain.TenantRoleCode(rc)
+		roleIDs := make([]uuid.UUID, 0, len(roleStrs))
+		for _, rs := range roleStrs {
+			id, perr := uuid.Parse(rs)
+			if perr != nil {
+				continue // skip malformed; self-heals on next refresh
+			}
+			roleIDs = append(roleIDs, id)
 		}
 
 		// Unmarshal departments: JSON array of {department_id, role_level}
@@ -152,7 +156,7 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 			LocalAccountsEnabled: localAccountsEnabled,
 			ResidencyMode:        domain.ResidencyMode(tResidencyMode),
 			TenantFeatureFlags:   tenantFlags,
-			Roles:                roles,
+			RoleIDs:              roleIDs,
 			Departments:          depts,
 		}
 		return nil

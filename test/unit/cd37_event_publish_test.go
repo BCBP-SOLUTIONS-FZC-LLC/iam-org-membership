@@ -269,7 +269,7 @@ func TestCD37_I8_MembershipProjection_IncludesResidencyMode(t *testing.T) {
 		Status:        domain.MembershipActive,
 		Plan:          domain.PlanPro,
 		ResidencyMode: domain.ResidencyModeStrict,
-		Roles:         []domain.TenantRoleCode{domain.RoleMember},
+		Roles:         []domain.TenantRoleView{{RoleName: domain.RoleMember}},
 		Departments:   []domain.DeptMembershipView{},
 		FeatureFlags:  []string{},
 	}

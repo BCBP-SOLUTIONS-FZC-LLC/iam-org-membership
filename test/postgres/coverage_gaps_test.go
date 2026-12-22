@@ -510,7 +510,7 @@ func TestCOVInvIns001_Insert_DuplicateEmail_ErrInvitationAlreadyExists(t *testin
 		TenantID:           tenantID,
 		Email:              "alice-dup@example.com",
 		FullName:           "Alice",
-		InitialTenantRoles: []domain.TenantRoleCode{},
+		InitialTenantRoles: []uuid.UUID{},
 		InvitedBy:          inviterID,
 		Status:             domain.InvitePending,
 		ExpiresAt:          time.Now().UTC().Add(7 * 24 * time.Hour),
@@ -524,7 +524,7 @@ func TestCOVInvIns001_Insert_DuplicateEmail_ErrInvitationAlreadyExists(t *testin
 		TenantID:           tenantID,
 		Email:              "alice-dup@example.com",
 		FullName:           "Alice Again",
-		InitialTenantRoles: []domain.TenantRoleCode{},
+		InitialTenantRoles: []uuid.UUID{},
 		InvitedBy:          inviterID,
 		Status:             domain.InvitePending,
 		ExpiresAt:          time.Now().UTC().Add(7 * 24 * time.Hour),
@@ -569,7 +569,7 @@ func TestCOVInvSS001_SetStatus_TerminalState_ErrNotFound(t *testing.T) {
 		TenantID:           tenantID,
 		Email:              "terminal@example.com",
 		FullName:           "Terminal",
-		InitialTenantRoles: []domain.TenantRoleCode{},
+		InitialTenantRoles: []uuid.UUID{},
 		InvitedBy:          inviterID,
 		Status:             domain.InvitePending,
 		ExpiresAt:          time.Now().UTC().Add(7 * 24 * time.Hour),
@@ -622,7 +622,7 @@ func TestCOVInvSS002_SetStatus_StaleVersion_OptimisticLock(t *testing.T) {
 		TenantID:           tenantID,
 		Email:              "stale-ver@example.com",
 		FullName:           "Stale",
-		InitialTenantRoles: []domain.TenantRoleCode{},
+		InitialTenantRoles: []uuid.UUID{},
 		InvitedBy:          inviterID,
 		Status:             domain.InvitePending,
 		ExpiresAt:          time.Now().UTC().Add(7 * 24 * time.Hour),
@@ -698,7 +698,7 @@ func TestCOVInvSS004_SetStatus_Accepted_StampsAcceptedAt(t *testing.T) {
 		TenantID:           tenantID,
 		Email:              "accept-me@example.com",
 		FullName:           "Accept",
-		InitialTenantRoles: []domain.TenantRoleCode{},
+		InitialTenantRoles: []uuid.UUID{},
 		InvitedBy:          inviterID,
 		Status:             domain.InvitePending,
 		ExpiresAt:          time.Now().UTC().Add(7 * 24 * time.Hour),
@@ -937,7 +937,7 @@ func TestCOVRoleRev001_Revoke_NotFound_ErrMemberNotFound(t *testing.T) {
 	tctx := withTenant(ctx, tenantID)
 	repo := pgadapter.NewTenantRoleRepository(appPool)
 
-	_, err := repo.Revoke(tctx, tenantID, uuid.New(), domain.RoleTenantOwner)
+	_, err := repo.Revoke(tctx, tenantID, uuid.New(), uuid.New()) // role_id: any UUID that doesn't exist
 	require.Error(t, err)
 	var de *domain.DomainError
 	require.True(t, errors.As(err, &de))
@@ -974,16 +974,17 @@ func TestCOVRoleRev002_Revoke_AlreadySoftDeleted_ErrMemberNotFound(t *testing.T)
 		`INSERT INTO tenant_memberships (id, tenant_id, user_id, status) VALUES ($1, $2, $3, 'active')`,
 		memID, tenantID, userID)
 	require.NoError(t, err)
+	adminRoleID := uuid.New()
 	_, err = rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by, deleted_at)
-		VALUES (gen_random_uuid(), $1, $2, $3, 'tenant_admin', $2, now())`,
-		tenantID, userID, memID)
+		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by, deleted_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, $2, now())`,
+		tenantID, userID, memID, adminRoleID)
 	require.NoError(t, err)
 
 	tctx := withTenant(ctx, tenantID)
 	repo := pgadapter.NewTenantRoleRepository(appPool)
 
-	_, err = repo.Revoke(tctx, tenantID, userID, domain.RoleTenantAdmin)
+	_, err = repo.Revoke(tctx, tenantID, userID, adminRoleID)
 	require.Error(t, err)
 	var de *domain.DomainError
 	require.True(t, errors.As(err, &de))
@@ -1170,12 +1171,12 @@ func TestCOVAuthZ001_GetMembership_HappyPath(t *testing.T) {
 
 	// TR-7: "member" must be first in roles list.
 	require.NotEmpty(t, proj.Roles)
-	assert.Equal(t, domain.RoleMember, proj.Roles[0])
+	assert.Equal(t, domain.RoleMember, proj.Roles[0].RoleName)
 
 	// Should include tenant_owner.
 	found := false
 	for _, r := range proj.Roles {
-		if r == domain.RoleTenantOwner {
+		if r.RoleName == domain.RoleTenantOwner {
 			found = true
 		}
 	}
@@ -1293,7 +1294,7 @@ func TestCOVInvIns002_Insert_WithRolesAndDeptMappings(t *testing.T) {
 		TenantID:           tenantID,
 		Email:              "roles-depts@example.com",
 		FullName:           "Roles Depts",
-		InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenantAdmin},
+		InitialTenantRoles: []uuid.UUID{pgOwnerRoleID},
 		InitialDeptMappings: []domain.InvitationDeptMapping{
 			{DepartmentID: deptID, Level: domain.DeptReviewer},
 		},
@@ -1307,7 +1308,7 @@ func TestCOVInvIns002_Insert_WithRolesAndDeptMappings(t *testing.T) {
 	require.NotNil(t, created)
 
 	require.Len(t, created.InitialTenantRoles, 1)
-	assert.Equal(t, domain.RoleTenantAdmin, created.InitialTenantRoles[0])
+	assert.Equal(t, uuid.Nil, created.InitialTenantRoles[0], "role UUID round-trips through postgres")
 	require.Len(t, created.InitialDeptMappings, 1)
 	assert.Equal(t, deptID, created.InitialDeptMappings[0].DepartmentID)
 	assert.Equal(t, domain.DeptReviewer, created.InitialDeptMappings[0].Level)

@@ -74,7 +74,7 @@ func TestAssignFromGroups_DeptRoleMappingForGroupNotInCurrentSet_Skipped(t *test
 
 func TestAssignFromGroups_TenantRoleMappingForGroupNotInCurrentSet_Skipped(t *testing.T) {
 	tenantID := uuid.New()
-	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "stale-admin-group", RoleCode: domain.RoleTenantAdmin}}
+	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "stale-admin-group", RoleID: uuid.New(), RoleName: domain.RoleTenantAdmin}}
 	mem := &gmaMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
 		return &domain.TenantMembership{ID: uuid.New()}, nil
 	}}
@@ -129,7 +129,7 @@ func TestAssignFromGroups_DedupSkipsRepeatedDeptRolePairAcrossGroups(t *testing.
 
 func TestAssignFromGroups_MemberRoleMappingSkipped(t *testing.T) {
 	tenantID := uuid.New()
-	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "everyone", RoleCode: domain.RoleMember}}
+	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "everyone", RoleID: uuid.Nil, RoleName: domain.RoleMember}}
 	mem := &gmaMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
 		return &domain.TenantMembership{ID: uuid.New()}, nil
 	}}
@@ -155,7 +155,7 @@ func TestAssignFromGroups_NoEventPublisherInContext_SkipsBothEmissions(t *testin
 	tenantID, deptID := uuid.New(), uuid.New()
 	dm := []domain.GroupDeptMapping{{TenantID: tenantID, KeycloakGroupName: "eng-team", DepartmentID: deptID}}
 	dr := []domain.GroupDeptRoleMapping{{TenantID: tenantID, KeycloakGroupName: "eng-team", RoleCode: domain.DeptReviewer}}
-	trMap := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleCode: domain.RoleTenantAdmin}}
+	trMap := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleID: uuid.New(), RoleName: domain.RoleTenantAdmin}}
 
 	mem := &gmaMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
 		return &domain.TenantMembership{ID: uuid.New()}, nil

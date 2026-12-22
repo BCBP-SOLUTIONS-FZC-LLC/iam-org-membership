@@ -6,34 +6,55 @@ import (
 	"github.com/google/uuid"
 )
 
-// TenantRoleCode mirrors the tenant_role enum (§4.1).
-// 'member' is DERIVED-ONLY per TR-7 / §16 A29 — never persisted. Included
-// in the enum so header wire values and derived value share a domain.
-type TenantRoleCode string
+// TenantRoleCode is the wire name type for a tenant-level role (ADR-0009).
+// Used in x-tenant-roles headers, event payloads, and admin-role guards.
+// Platform-default role names are defined as untyped string constants below;
+// custom roles have arbitrary names supplied by tenant admins.
+type TenantRoleCode = string
 
 const (
-	RoleTenantOwner TenantRoleCode = "tenant_owner"
-	RoleTenantAdmin TenantRoleCode = "tenant_admin"
-	RoleTenderAdmin TenantRoleCode = "tender_admin"
-	RoleMember      TenantRoleCode = "member" // derived-only (TR-7)
+	RoleTenantOwner = "tenant_owner"
+	RoleTenantAdmin = "tenant_admin"
+	RoleTenderAdmin = "tender_admin"
+	RoleMember      = "member" // derived-only (TR-7) — never stored in tenant_roles
 )
 
-// IsElevated reports whether the role represents an elevated grant that
-// gets a row in tenant_roles. 'member' is the sole non-elevated code and
-// is barred from persistence by chk_tr_no_member.
-func (c TenantRoleCode) IsElevated() bool {
-	return c == RoleTenantOwner || c == RoleTenantAdmin || c == RoleTenderAdmin
+// CatalogRole is a resolved role from the Catalog roles table (ADR-0009).
+// Platform defaults have a nil TenantID; tenant custom roles have a non-nil one.
+// RequiresMFA drives the CONFIGURE_TOTP decision on invitation and the
+// MFA freshness gate in AuthZ Enrichment.
+type CatalogRole struct {
+	ID          uuid.UUID
+	TenantID    *uuid.UUID // nil for platform defaults
+	Name        string
+	DisplayName string
+	RequiresMFA bool
+	IsActive    bool
 }
 
-// TenantRole is a single elevated role grant. Multi-role per user allowed
-// via one row per (tenant_id, user_id, role_code) — TR-1.
+// TenantRoleView is the per-role element in the I-8 response (ADR-0009).
+// RoleID + RoleName together replace the old role_code string field;
+// RoleDisplayName and RequiresMFA are resolved from the om:roles cache at
+// read time and never stored in the DB.
+type TenantRoleView struct {
+	RoleID          uuid.UUID `json:"role_id"`
+	RoleName        string    `json:"role_name"`
+	RoleDisplayName string    `json:"role_display_name"`
+	RequiresMFA     bool      `json:"requires_mfa"`
+}
+
+// TenantRole is a single elevated role grant. One row per
+// (tenant_id, user_id, role_id) — TR-1 (ADR-0009: role_code → role_id uuid).
+// RoleName is populated from the om:roles cache at the service layer and is
+// never stored in the database.
 type TenantRole struct {
 	ID                 uuid.UUID
 	TenantID           uuid.UUID
 	UserID             uuid.UUID
-	TenantMembershipID uuid.UUID      // composite FK anchor (§16 A31, TR-8)
-	RoleCode           TenantRoleCode // chk_tr_no_member enforces 'member' cannot be here
-	GrantedBy          uuid.UUID      // audit
+	TenantMembershipID uuid.UUID // composite FK anchor (§16 A31, TR-8)
+	RoleID             uuid.UUID // FK to Catalog roles table (ADR-0009)
+	RoleName           string    // resolved from om:roles cache; "" when not yet resolved
+	GrantedBy          uuid.UUID // audit
 	RecordVersion      int64
 	CreatedAt          time.Time
 	UpdatedAt          time.Time

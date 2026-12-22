@@ -79,7 +79,7 @@ func TestLLDFix_BUG4_ListByUsersWorksInSimpleProtocol(t *testing.T) {
 	roles, err := pgadapter.NewTenantRoleRepository(appPool).ListByUsers(tctx, tenantID, []uuid.UUID{userID, uuid.New()})
 	require.NoError(t, err)
 	require.Len(t, roles, 1)
-	assert.Equal(t, domain.RoleTenantAdmin, roles[0].RoleCode)
+	assert.Equal(t, domain.RoleTenantAdmin, roles[0].RoleName)
 
 	_, err = pgadapter.NewDeptMembershipRepository(appPool).ListByUsers(tctx, tenantID, []uuid.UUID{userID})
 	require.NoError(t, err)
@@ -566,7 +566,7 @@ func TestBUG9_ReconcileStripActiveOwner_OtherSuspended_Refused(t *testing.T) {
 	bug9fAddOwner(t, ctx, fx, tenantID, "suspended")
 
 	_, _, err := fx.Membership.ReconcileRoles(withSystemAndTenant(ctx, tenantID), tenantID, ownerA,
-		[]domain.TenantRoleCode{}, ownerA)
+		[]uuid.UUID{}, ownerA)
 	assert.ErrorIs(t, err, domain.ErrLastOwnerRemoval)
 	_, owner := bug9fState(t, ctx, fx, tenantID, ownerA)
 	assert.True(t, owner, "A keeps tenant_owner")
@@ -581,7 +581,7 @@ func TestBUG9_ReconcileStripSuspendedOwner_OtherActive_Succeeds(t *testing.T) {
 	ownerB := bug9fAddOwner(t, ctx, fx, tenantID, "suspended")
 
 	_, revoked, err := fx.Membership.ReconcileRoles(withSystemAndTenant(ctx, tenantID), tenantID, ownerB,
-		[]domain.TenantRoleCode{}, ownerA)
+		[]uuid.UUID{}, ownerA)
 	require.NoError(t, err)
 	require.Len(t, revoked, 1)
 	_, owner := bug9fState(t, ctx, fx, tenantID, ownerB)

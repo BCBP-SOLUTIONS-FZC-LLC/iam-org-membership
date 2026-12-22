@@ -11,8 +11,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +37,7 @@ func TestCONC01_ConcurrentIdenticalReconcile_OneRowOneEvent(t *testing.T) {
 				defer wg.Done()
 				<-start
 				_, _, errs[g] = fx.Membership.ReconcileRoles(withSystemAndTenant(ctx, tenantID), tenantID, member,
-					[]domain.TenantRoleCode{domain.RoleTenantAdmin}, ownerID)
+					[]uuid.UUID{pgOwnerRoleID}, ownerID)
 			}(g)
 		}
 		close(start)

@@ -75,16 +75,16 @@ func (f *oghRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID)
 	return nil, nil
 }
 
-func (f *oghRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (f *oghRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *oghRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) {
+func (f *oghRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
 	return 0, nil
 }
-func (f *oghRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return f.CountActiveOwners(ctx, tenantID)
+func (f *oghRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
-func (f *oghRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (f *oghRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (f *oghRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -170,7 +170,7 @@ func TestReassignOwner_ActiveRoleCodesError_ReturnsError(t *testing.T) {
 		},
 	}
 
-	svc := service.NewOperatorService(tenants, roles, mem, happyCacheStub{}, happyTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, mem, happyCacheStub{}, happyTxRunner{}).WithCatalog(&ihOwnerCatalog{})
 	h := &OperatorHandler{svc: svc}
 
 	body := `{"user_id":"` + newOwnerID.String() + `"}`
@@ -209,7 +209,7 @@ func TestReassignOwner_FullSuccess_ReturnsRoles(t *testing.T) {
 		},
 		listByUserFn: func(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
 			return []domain.TenantRole{
-				{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenantOwner},
+				{TenantID: tid, UserID: uid, RoleName: domain.RoleTenantOwner},
 			}, nil
 		},
 	}
@@ -222,7 +222,7 @@ func TestReassignOwner_FullSuccess_ReturnsRoles(t *testing.T) {
 		},
 	}
 
-	svc := service.NewOperatorService(tenants, roles, mem, happyCacheStub{}, happyTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, mem, happyCacheStub{}, happyTxRunner{}).WithCatalog(&ihOwnerCatalog{})
 	h := &OperatorHandler{svc: svc}
 
 	body := `{"user_id":"` + newOwnerID.String() + `"}`

@@ -123,12 +123,12 @@ func (r *tsRoleRepo) ListByUser(context.Context, uuid.UUID, uuid.UUID) ([]domain
 func (r *tsRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *tsRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *tsRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *tsRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (r *tsRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *tsRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) { return 0, nil }
+func (r *tsRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (r *tsRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if r.grantFn != nil {
@@ -136,7 +136,7 @@ func (r *tsRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.
 	}
 	return tr, nil
 }
-func (r *tsRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *tsRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *tsRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -149,6 +149,9 @@ var _ port.TenantRoleRepository = (*tsRoleRepo)(nil)
 // independently overridable, with a happy-path default identical to
 // buildTrialProvisioningSvc's. txRunner defaults to &arTxRunner{} (no
 // publisher) unless overridden.
+// WithCatalog is required so TrialSignup can resolve the tenant_owner role UUID
+// (without it ownerRoleID returns uuid.Nil and TrialSignup returns
+// ErrCatalogUnavailable instead of proceeding to Grant).
 func buildFullTrialSvc(tenants port.TenantRepository, tenantDepts port.TenantDepartmentRepository,
 	labels port.DeptRoleLabelRepository, mem port.MembershipRepository, roles port.TenantRoleRepository,
 	catalog port.DepartmentCatalogReader, plans port.PlanCatalogReader, txRunner port.TxRunner,
@@ -156,7 +159,7 @@ func buildFullTrialSvc(tenants port.TenantRepository, tenantDepts port.TenantDep
 	return service.NewProvisioningService(
 		tenants, mem, roles, nil, labels, tenantDepts, catalog, plans,
 		txRunner, nil, nil,
-	)
+	).WithCatalog(&unitOwnerCatalog{})
 }
 
 func onlyEngineeringCatalog() port.DepartmentCatalogReader {
@@ -284,7 +287,7 @@ func TestTrialSignup_Success_EmitsTenantCreatedTrialStartedAndRoleGranted(t *tes
 	require.True(t, ok)
 	assert.Equal(t, ownerID, rolePayload.UserID)
 	assert.Equal(t, ownerID, rolePayload.ActorID, "LLD I-1: granted_by = owner_user_id itself")
-	assert.Equal(t, domain.RoleTenantOwner, rolePayload.RoleCode)
+	assert.Equal(t, domain.RoleTenantOwner, rolePayload.RoleName)
 }
 
 // ── no publisher in context: TrialSignup still succeeds, no emission ───

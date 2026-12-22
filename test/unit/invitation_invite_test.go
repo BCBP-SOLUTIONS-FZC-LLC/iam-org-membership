@@ -306,7 +306,7 @@ func TestInvite_RequiredActions_TOTPAddedForTenantAdminRole(t *testing.T) {
 	rp := &invRPClient{}
 	svc := buildInviteSvc(&invInviteRepo{}, &invTenantRepo{}, &arMembershipRepo{}, rp, nil, &arTxRunner{})
 	in := validInviteInput()
-	in.InitialTenantRoles = []domain.TenantRoleCode{domain.RoleTenantAdmin}
+	in.InitialTenantRoles = []uuid.UUID{uuid.New()}
 	_, err := svc.Invite(context.Background(), uuid.New(), in, uuid.New())
 	require.NoError(t, err)
 	assert.Contains(t, rp.lastReq.RequiredActions, port.RequiredActionConfigureTOTP)

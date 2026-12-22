@@ -29,6 +29,10 @@ func cacheKeyRoles(tenantID uuid.UUID) string {
 	return fmt.Sprintf("om:roles:%s", tenantID)
 }
 
+func cacheKeyRolesStale(tenantID uuid.UUID) string {
+	return fmt.Sprintf("om:roles:stale:%s", tenantID)
+}
+
 func cacheKeyGRM(tenantID uuid.UUID) string {
 	return fmt.Sprintf("om:grm:%s", tenantID)
 }

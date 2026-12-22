@@ -43,23 +43,23 @@ func TestReconcileRoles_GrantThenRevoke(t *testing.T) {
 	svc1 := buildMembershipSvcWithRoles(roles1)
 	h := NewMembershipHandler(svc1)
 
-	c1, w1 := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantOwnerCtx(tenant))
+	c1, w1 := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantOwnerCtx(tenant))
 	setParams(c1, "id", tenant.String(), "user_id", userID.String())
 	h.ReconcileRoles(c1)
 	assert.Equal(t, http.StatusOK, w1.Code, w1.Body.String())
 	assert.True(t, grantCalled, "Grant must be called when adding a new role")
-	assert.Contains(t, w1.Body.String(), "tender_admin")
+	assert.Contains(t, w1.Body.String(), "11111111-1111-1111-1111-111111111111")
 
 	// Second call: user has tender_admin, revoke it (empty desired set)
 	revokeCalled := false
 	roles2 := &p28RoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin, TenantID: tenant, UserID: userID}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin, TenantID: tenant, UserID: userID}}, nil
 		},
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 2, nil },
-		revokeFn: func(_ context.Context, _, _ uuid.UUID, code domain.TenantRoleCode) (*domain.TenantRole, error) {
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 2, nil },
+		revokeFn: func(_ context.Context, _, _, roleID uuid.UUID) (*domain.TenantRole, error) {
 			revokeCalled = true
-			return &domain.TenantRole{RoleCode: code}, nil
+			return &domain.TenantRole{RoleID: roleID}, nil
 		},
 	}
 	svc2 := buildMembershipSvcWithRoles(roles2)
@@ -79,7 +79,7 @@ func TestReconcileRoles_RPFailOpen(t *testing.T) {
 	roles := &p28RoleRepo{
 		listByUserFn:        func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) { return nil, nil },
 		grantFn:             func(_ context.Context, r *domain.TenantRole) (*domain.TenantRole, error) { return r, nil },
-		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 2, nil },
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) { return 2, nil },
 	}
 	rp := &happyRPClient{revokeUserSessionsFn: func(context.Context, uuid.UUID, uuid.UUID) error {
 		return domain.NewError(domain.ErrRealmProvisionerUnavailable, "rp down")
@@ -93,7 +93,7 @@ func TestReconcileRoles_RPFailOpen(t *testing.T) {
 		&iahInviteRepo{}, happyCacheStub{}, rp, nil, happyTxRunner{}, nil)
 	h := NewMembershipHandler(svc)
 
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantOwnerCtx(tenant))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	// AUTH-8: RP session revoke fails open; grant succeeds
@@ -110,7 +110,7 @@ func TestReconcileRoles_NoWorkflow_StillGrants(t *testing.T) {
 	}
 	svc := buildMembershipSvcWithRoles(roles)
 	h := NewMembershipHandler(svc)
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tenant_admin"]}`, tenantOwnerCtx(tenant))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["33333333-3333-3333-3333-333333333333"]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -204,12 +204,12 @@ func (r *i1RoleRepo) ListByUser(context.Context, uuid.UUID, uuid.UUID) ([]domain
 func (r *i1RoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *i1RoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *i1RoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *i1RoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 1, nil }
-func (r *i1RoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *i1RoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) { return 1, nil }
+func (r *i1RoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 1, nil
 }
 func (r *i1RoleRepo) Grant(_ context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if tr.ID == uuid.Nil {
@@ -217,7 +217,7 @@ func (r *i1RoleRepo) Grant(_ context.Context, tr *domain.TenantRole) (*domain.Te
 	}
 	return tr, nil
 }
-func (r *i1RoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *i1RoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *i1RoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -270,7 +270,7 @@ func buildI1ProvisioningSvc(fresh bool) *service.ProvisioningService {
 		happyTxRunner{},
 		happyCacheStub{},
 		nil,
-	)
+	).WithCatalog(&ihOwnerCatalog{})
 }
 
 func i1Body(tenantID, ownerID uuid.UUID) string {

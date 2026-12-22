@@ -103,7 +103,7 @@ func TestInviteAcceptFlow_LandsRolesAndDepts(t *testing.T) {
 	// 2) Invite user1 with queued tender_admin + Engineering/reviewer.
 	inv, err := fx.Invitation.Invite(tctx, tenantID, service.InvitationInput{
 		Email: "user1-e2e2@acme.com", FullName: "User One",
-		InitialTenantRoles:  []domain.TenantRoleCode{domain.RoleTenderAdmin},
+		InitialTenantRoles:  []uuid.UUID{pgOwnerRoleID},
 		InitialDeptMappings: []domain.InvitationDeptMapping{{DepartmentID: engineeringID, Level: domain.DeptReviewer}},
 	}, ownerID)
 	require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestInviteAcceptFlow_LandsRolesAndDepts(t *testing.T) {
 	// 4) I-8 must now reflect: tender_admin + Engineering/reviewer + derived member.
 	proj, err := fx.AuthZ.GetMembership(acceptCtx, tenantID, user1ID)
 	require.NoError(t, err)
-	assert.Contains(t, proj.Roles, domain.RoleTenderAdmin)
+	assert.True(t, func() bool { for _, r := range proj.Roles { if r.RoleName == domain.RoleTenderAdmin { return true } }; return false }(), "tender_admin must be in I-8 roles")
 	assert.Contains(t, proj.Roles, domain.RoleMember)
 	require.Len(t, proj.Departments, 1)
 	assert.Equal(t, engineeringID, proj.Departments[0].DepartmentID)
@@ -194,7 +194,7 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 
 	// Reconcile owner to owner + tender_admin (grant).
 	granted, revoked, err := fx.Membership.ReconcileRoles(tctx, tenantID, ownerID,
-		[]domain.TenantRoleCode{domain.RoleTenantOwner, domain.RoleTenderAdmin}, ownerID)
+		[]uuid.UUID{pgOwnerRoleID, pgTenderRoleID}, ownerID) // owner + tender UUIDs (resolved from catalog in production)
 	require.NoError(t, err)
 	require.Empty(t, revoked, "no revokes on the grant leg")
 	grantedCodes := roleCodes(granted)
@@ -204,11 +204,11 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 	proj, err := fx.AuthZ.GetMembership(tctx, tenantID, ownerID)
 	require.NoError(t, err)
 	assert.Contains(t, proj.Roles, domain.RoleTenantOwner)
-	assert.Contains(t, proj.Roles, domain.RoleTenderAdmin)
+	assert.True(t, func() bool { for _, r := range proj.Roles { if r.RoleName == domain.RoleTenderAdmin { return true } }; return false }(), "tender_admin must be in I-8 roles")
 
 	// Reconcile back to owner-only (revoke tender_admin).
 	granted2, revoked2, err := fx.Membership.ReconcileRoles(tctx, tenantID, ownerID,
-		[]domain.TenantRoleCode{domain.RoleTenantOwner}, ownerID)
+		[]uuid.UUID{pgOwnerRoleID}, ownerID)
 	require.NoError(t, err)
 	require.Empty(t, granted2, "no grants on the revoke leg")
 	revokedCodes := roleCodes(revoked2)
@@ -217,16 +217,16 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 	// I-8: tender_admin gone, owner + derived member remain.
 	proj2, err := fx.AuthZ.GetMembership(tctx, tenantID, ownerID)
 	require.NoError(t, err)
-	assert.NotContains(t, proj2.Roles, domain.RoleTenderAdmin, "revoked tender_admin must disappear from I-8")
-	assert.Contains(t, proj2.Roles, domain.RoleTenantOwner)
+	assert.True(t, func() bool { for _, r := range proj2.Roles { if r.RoleName == domain.RoleTenderAdmin { return true } }; return false }() == false, "revoked tender_admin must disappear from I-8")
+	assert.True(t, func() bool { for _, r := range proj2.Roles { if r.RoleName == domain.RoleTenantOwner { return true } }; return false }(), "tenant_owner must remain in I-8")
 }
 
 // roleCodes projects a []TenantRole slice down to its RoleCode values
 // for cleaner slice-contains assertions.
-func roleCodes(rs []domain.TenantRole) []domain.TenantRoleCode {
-	out := make([]domain.TenantRoleCode, 0, len(rs))
+func roleCodes(rs []domain.TenantRole) []string {
+	out := make([]string, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, r.RoleCode)
+		out = append(out, r.RoleName)
 	}
 	return out
 }
@@ -648,7 +648,7 @@ func TestReassignOwnerFlow(t *testing.T) {
 	tr, err := fx.Operator.ReassignOwner(tctx, tenantID, newOwnerID, ownerID)
 	require.NoError(t, err)
 	require.NotNil(t, tr)
-	assert.Equal(t, domain.RoleTenantOwner, tr.RoleCode)
+	assert.Equal(t, domain.RoleTenantOwner, tr.RoleName)
 	assert.Equal(t, newOwnerID, tr.UserID)
 
 	// LLD §5.4 O-7 response: `roles` is the full active set for the

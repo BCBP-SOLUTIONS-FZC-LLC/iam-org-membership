@@ -76,7 +76,7 @@ func TestTenantRoster_ListRoster_ActiveMembersRolesAndDepartments(t *testing.T) 
 	svc := service.NewTenantRosterService(fx.Memberships.(interface {
 		ListRoster(context.Context, uuid.UUID) ([]domain.RosterMember, error)
 	}), fx.Tenants, nil)
-	page, err := svc.ListMembers(tctx, tenantID, domain.TenantMemberFilter{TenantRole: domain.RoleTenderAdmin}, nil, 50)
+	page, err := svc.ListMembers(tctx, tenantID, domain.TenantMemberFilter{RoleID: func() *uuid.UUID { id := uuid.Nil; return &id }()}, nil, 50)
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{ownerID}, page.UserIDs)
 	page, err = svc.ListMembers(tctx, tenantID, domain.TenantMemberFilter{DepartmentID: &deptID}, nil, 50)

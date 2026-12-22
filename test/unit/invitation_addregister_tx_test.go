@@ -178,21 +178,21 @@ func (r *arRoleRepo) ListByUser(context.Context, uuid.UUID, uuid.UUID) ([]domain
 func (r *arRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *arRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *arRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *arRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (r *arRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *arRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) { return 0, nil }
+func (r *arRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (r *arRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	r.grantCalled = true
 	if r.grantFn != nil {
 		return r.grantFn(ctx, tr)
 	}
-	return &domain.TenantRole{ID: uuid.New(), RoleCode: tr.RoleCode}, nil
+	return &domain.TenantRole{ID: uuid.New(), RoleID: tr.RoleID}, nil
 }
-func (r *arRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *arRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *arRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -382,7 +382,7 @@ func TestAddFromRegister_PendingFound_SetsStatusAndAppliesRoleGrants(t *testing.
 				Email:              "user@example.com",
 				Status:             domain.InvitePending,
 				InvitedBy:          inviterID,
-				InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenantAdmin},
+				InitialTenantRoles: []uuid.UUID{uuid.New()},
 			}, nil
 		},
 		lockByIDFn: func(_ context.Context, _ uuid.UUID) (*domain.PendingInvitation, error) {
@@ -392,7 +392,7 @@ func TestAddFromRegister_PendingFound_SetsStatusAndAppliesRoleGrants(t *testing.
 				Email:              "user@example.com",
 				Status:             domain.InvitePending,
 				InvitedBy:          inviterID,
-				InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenantAdmin},
+				InitialTenantRoles: []uuid.UUID{uuid.New()},
 				RecordVersion:      1,
 			}, nil
 		},

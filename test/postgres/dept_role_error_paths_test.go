@@ -403,20 +403,20 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleCode:           domain.RoleTenantAdmin,
+			RoleID: uuid.Nil, RoleName: domain.RoleTenantAdmin,
 			GrantedBy:          grantedBy,
 		}
 
 		first, err := repo.Grant(tctx, tr)
 		require.NoError(t, err)
 		require.NotNil(t, first)
-		assert.Equal(t, domain.RoleTenantAdmin, first.RoleCode)
+		assert.Equal(t, domain.RoleTenantAdmin, first.RoleName)
 
 		tr2 := &domain.TenantRole{
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleCode:           domain.RoleTenantAdmin,
+			RoleID: uuid.Nil, RoleName: domain.RoleTenantAdmin,
 			GrantedBy:          grantedBy,
 		}
 		second, err := repo.Grant(tctx, tr2)
@@ -438,7 +438,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             uuid.New(),
 			TenantMembershipID: uuid.New(),
-			RoleCode:           domain.RoleTenantAdmin,
+			RoleID: uuid.Nil, RoleName: domain.RoleTenantAdmin,
 			GrantedBy:          uuid.New(),
 		}
 		_, err := repo.Grant(cancelCtx, tr)
@@ -452,7 +452,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 		tenantID := seedTenant(t, ctx, rawPool, "tr-revoke-notfound")
 		tctx := withTenant(ctx, tenantID)
 		repo := pgadapter.NewTenantRoleRepository(appPool)
-		result, err := repo.Revoke(tctx, tenantID, uuid.New(), domain.RoleTenantAdmin)
+		result, err := repo.Revoke(tctx, tenantID, uuid.New(), uuid.Nil)
 		assert.Nil(t, result)
 		require.Error(t, err)
 		var de *domain.DomainError
@@ -470,7 +470,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 		cancelCtx, cancel := context.WithCancel(tctx)
 		cancel()
 		repo := pgadapter.NewTenantRoleRepository(appPool)
-		_, err := repo.Revoke(cancelCtx, tenantID, uuid.New(), domain.RoleTenantAdmin)
+		_, err := repo.Revoke(cancelCtx, tenantID, uuid.New(), uuid.Nil)
 		assert.Error(t, err, "cancelled context must return an error from Revoke")
 	})
 
@@ -513,6 +513,6 @@ func TestDRepo_TenantRole(t *testing.T) {
 		deleted, err := repo.SoftDeleteAllForUser(tctx, tenantID, userID)
 		require.NoError(t, err)
 		assert.Len(t, deleted, 1, "SoftDeleteAllForUser must return the soft-deleted role")
-		assert.Equal(t, domain.RoleTenantAdmin, deleted[0].RoleCode)
+		assert.Equal(t, domain.RoleTenantAdmin, deleted[0].RoleName)
 	})
 }

@@ -62,12 +62,14 @@ func (f *gmaRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID)
 	return nil, nil
 }
 
-func (f *gmaRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (f *gmaRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *gmaRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (f *gmaRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return f.CountActiveOwners(ctx, tenantID)
+func (f *gmaRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
+}
+func (f *gmaRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (f *gmaRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if f.grantFn != nil {
@@ -75,7 +77,7 @@ func (f *gmaRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain
 	}
 	return tr, nil
 }
-func (f *gmaRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (f *gmaRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (f *gmaRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -190,9 +192,10 @@ func TestAssignFromGroups_HappyPath_GrantsDeptAndRoleWithEvents(t *testing.T) {
 	tenantID, userID, deptID := uuid.New(), uuid.New(), uuid.New()
 	membershipID := uuid.New()
 
+	tenantAdminRoleID := uuid.New()
 	dm := []domain.GroupDeptMapping{{TenantID: tenantID, KeycloakGroupName: "eng-team", DepartmentID: deptID}}
 	dr := []domain.GroupDeptRoleMapping{{TenantID: tenantID, KeycloakGroupName: "eng-team", RoleCode: domain.DeptReviewer}}
-	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleCode: domain.RoleTenantAdmin}}
+	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleID: tenantAdminRoleID, RoleName: domain.RoleTenantAdmin}}
 
 	mem := &gmaMembershipRepo{findByUserIDFn: func(_ context.Context, _, uu uuid.UUID) (*domain.TenantMembership, error) {
 		return &domain.TenantMembership{ID: membershipID, UserID: uu}, nil
@@ -211,7 +214,7 @@ func TestAssignFromGroups_HappyPath_GrantsDeptAndRoleWithEvents(t *testing.T) {
 	require.Len(t, got.AssignedDepts, 1)
 	assert.Equal(t, deptID, got.AssignedDepts[0])
 	require.Len(t, got.GrantedTenantRoles, 1)
-	assert.Equal(t, domain.RoleTenantAdmin, got.GrantedTenantRoles[0])
+	assert.Equal(t, tenantAdminRoleID, got.GrantedTenantRoles[0])
 
 	require.Len(t, pub.events, 2)
 	assert.Equal(t, domain.EventDepartmentMembershipGranted, pub.events[0].Type)
@@ -301,7 +304,8 @@ func TestAssignFromGroups_DeptAssignErrorPropagates(t *testing.T) {
 
 func TestAssignFromGroups_AlreadyHeldTenantRole_NotReGranted(t *testing.T) {
 	tenantID := uuid.New()
-	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleCode: domain.RoleTenantAdmin}}
+	tenantAdminRoleID := uuid.New()
+	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleID: tenantAdminRoleID, RoleName: domain.RoleTenantAdmin}}
 
 	mem := &gmaMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
 		return &domain.TenantMembership{ID: uuid.New()}, nil
@@ -309,7 +313,7 @@ func TestAssignFromGroups_AlreadyHeldTenantRole_NotReGranted(t *testing.T) {
 	grantCalled := false
 	roles := &gmaRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil // already held
+			return []domain.TenantRole{{RoleID: tenantAdminRoleID, RoleName: domain.RoleTenantAdmin}}, nil // already held
 		},
 		grantFn: func(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 			grantCalled = true
@@ -328,7 +332,7 @@ func TestAssignFromGroups_AlreadyHeldTenantRole_NotReGranted(t *testing.T) {
 
 func TestAssignFromGroups_RolesListByUserErrorPropagates(t *testing.T) {
 	tenantID := uuid.New()
-	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleCode: domain.RoleTenantAdmin}}
+	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleID: uuid.New(), RoleName: domain.RoleTenantAdmin}}
 	listErr := errors.New("roles unavailable")
 
 	mem := &gmaMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
@@ -347,7 +351,7 @@ func TestAssignFromGroups_RolesListByUserErrorPropagates(t *testing.T) {
 
 func TestAssignFromGroups_RoleGrantErrorPropagates(t *testing.T) {
 	tenantID := uuid.New()
-	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleCode: domain.RoleTenantAdmin}}
+	tr := []domain.GroupTenantRoleMapping{{TenantID: tenantID, KeycloakGroupName: "admins", RoleID: uuid.New(), RoleName: domain.RoleTenantAdmin}}
 	grantErr := errors.New("grant failed")
 
 	mem := &gmaMembershipRepo{findByUserIDFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {

@@ -433,7 +433,7 @@ func TestInvitationRepo_Insert_ReturnsCreatedRow(t *testing.T) {
 		TenantID:            tenantID,
 		Email:               "new@x.com",
 		FullName:            "New Person",
-		InitialTenantRoles:  []domain.TenantRoleCode{domain.RoleTenantAdmin},
+		InitialTenantRoles:  []uuid.UUID{uuid.New()},
 		InitialDeptMappings: nil,
 	}
 	got, err := NewInvitationRepository(nil).Insert(injectTx(context.Background(), tx), inv)
@@ -456,7 +456,7 @@ func TestInvitationRepo_Insert_PreservesCallerSetIDAndStatusAndDeptMappings(t *t
 		Email:              "explicit@x.com",
 		FullName:           "Explicit Person",
 		Status:             domain.InvitePending,
-		InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenantAdmin},
+		InitialTenantRoles: []uuid.UUID{uuid.New()},
 		InitialDeptMappings: []domain.InvitationDeptMapping{
 			{DepartmentID: uuid.New(), Level: domain.DeptReviewer},
 		},

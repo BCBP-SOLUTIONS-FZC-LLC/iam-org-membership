@@ -126,14 +126,13 @@ func TestOperatorQuery_O9_O10_ScopedToPathTenant(t *testing.T) {
 	// O-10: active members only, with roles; the other tenant never leaks.
 	page, err := svc.ListActiveMembers(tctx, tenantID, nil, 50)
 	require.NoError(t, err)
-	got := map[uuid.UUID][]domain.TenantRoleCode{}
+	got := map[uuid.UUID][]string{}
 	for _, it := range page.Items {
 		got[it.UserID] = it.Roles
 	}
 	assert.Len(t, got, 2)
-	assert.Contains(t, got[ownerID], domain.RoleTenantOwner)
-	assert.Contains(t, got[ownerID], domain.RoleMember)
-	assert.Equal(t, []domain.TenantRoleCode{domain.RoleMember}, got[plain])
+	assert.Contains(t, got[ownerID], domain.RoleMember, "member always present (TR-7)")
+	assert.Equal(t, []string{domain.RoleMember}, got[plain], "plain member has only the derived member role")
 	assert.NotContains(t, got, susp)
 	assert.NotContains(t, got, otherOwner)
 
@@ -277,7 +276,7 @@ func TestOperatorQuery_O10_RealRepoFillBudgetAndCursor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, p1.Items, 1)
 	assert.Equal(t, first, p1.Items[0].UserID)
-	assert.Contains(t, p1.Items[0].Roles, domain.RoleMember)
+	assert.Contains(t, p1.Items[0].Roles, domain.RoleMember, "TR-7: derived member role must appear")
 	require.NotNil(t, p1.NextCursor)
 
 	// Walk on: pages may be empty (budget of 10 repo pages) but each carries a

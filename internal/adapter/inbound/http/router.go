@@ -560,6 +560,8 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	tenantScoped.GET("/departments", internalH.ListDepartments)                 // I-20
 	tenantScoped.GET("/owner-contact", internalH.GetOwnerContact)               // I-22 (Gap 2 — Tender export notify)
 	tenantScoped.PUT("/automation-principal", internalH.SetAutomationPrincipal) // I-23 (§6.2.3.10 — RP after mintPlatformAutomation)
+	// ADR-0009 — list members holding a Catalog role UUID (Notification hand-off §5).
+	tenantScoped.GET("/roles/:role_id/members", internalH.ListMembersByRoleID)
 	// C-IAM-5 — active member ids by tenant role or department, for the
 	// Notification router (Notification hand-off §3). Optional so a router
 	// built without the roster service simply omits the route.

@@ -41,11 +41,11 @@ func overrideBody(actorID, newUserID, deptID uuid.UUID, requiredLevel string) st
 
 // roleListRepo returns a mhRoleRepo whose ListByUser always returns the given
 // role codes for any (tenant, user) pair.
-func roleListRepo(codes ...domain.TenantRoleCode) *mhRoleRepo {
+func roleListRepo(names ...domain.TenantRoleCode) *mhRoleRepo {
 	return &mhRoleRepo{listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
-		roles := make([]domain.TenantRole, len(codes))
-		for i, c := range codes {
-			roles[i] = domain.TenantRole{RoleCode: c}
+		roles := make([]domain.TenantRole, len(names))
+		for i, n := range names {
+			roles[i] = domain.TenantRole{RoleName: n}
 		}
 		return roles, nil
 	}}
@@ -228,7 +228,7 @@ func TestAssigneeOverride_CrossTenant_403(t *testing.T) {
 		if tid == pathTenantID {
 			return nil, nil
 		}
-		return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+		return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 	}}
 	svc := service.NewMembershipService(&mhMemRepo{}, roles, &drhDeptMemRepo{}, &happyTenantRepo{}, &iahInviteRepo{}, happyCacheStub{}, &happyRPClient{}, nil, happyTxRunner{}, nil)
 	h := buildOverrideHandler(svc)

@@ -7,15 +7,15 @@ import "github.com/google/uuid"
 // departments the user holds an active membership in. Serialised into the
 // om:roster cache entry, hence the json tags.
 type RosterMember struct {
-	UserID        uuid.UUID        `json:"user_id"`
-	Roles         []TenantRoleCode `json:"roles"`
-	DepartmentIDs []uuid.UUID      `json:"department_ids"`
+	UserID        uuid.UUID   `json:"user_id"`
+	Roles         []uuid.UUID `json:"roles"` // Catalog role UUIDs (ADR-0009)
+	DepartmentIDs []uuid.UUID `json:"department_ids"`
 }
 
-// TenantMemberFilter is the C-IAM-5 filter. At most one of TenantRole and
-// DepartmentID may be set; neither means every active member.
+// TenantMemberFilter is the C-IAM-5 filter. At most one of RoleID and
+// DepartmentID may be set; neither means every active member (ADR-0009).
 type TenantMemberFilter struct {
-	TenantRole   TenantRoleCode
+	RoleID       *uuid.UUID // Catalog role UUID filter (ADR-0009)
 	DepartmentID *uuid.UUID
 }
 

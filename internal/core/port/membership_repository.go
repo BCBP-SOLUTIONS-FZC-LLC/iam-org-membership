@@ -56,26 +56,25 @@ type TenantRoleRepository interface {
 	// (WHERE user_id = ANY($2)). Used by P-4 to eliminate the N+1 pattern.
 	ListByUsers(ctx context.Context, tenantID uuid.UUID, userIDs []uuid.UUID) ([]domain.TenantRole, error)
 
-	// ListByRole returns all users holding a given elevated role
-	// (used by TM-8 last-owner guard when role=tenant_owner).
-	ListByRole(ctx context.Context, tenantID uuid.UUID, role domain.TenantRoleCode) ([]domain.TenantRole, error)
+	// ListByRoleID returns all users holding the given role UUID (ADR-0009).
+	// Used by TM-8 owner guard (role=tenant_owner UUID) and the new
+	// list-by-role internal endpoint.
+	ListByRoleID(ctx context.Context, tenantID, roleID uuid.UUID) ([]domain.TenantRole, error)
 
-	// CountActiveOwners counts live tenant_owner role rows only: an owner
-	// whose membership is suspended still counts. It is not TM-8's
-	// definition of an owner; use CountActiveOwnersActive for that.
-	CountActiveOwners(ctx context.Context, tenantID uuid.UUID) (int, error)
+	// CountActiveOwners counts live tenant_owner role rows only.
+	// ownerRoleID is the Catalog UUID for the "tenant_owner" platform default.
+	CountActiveOwners(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error)
 
-	// CountActiveOwnersActive counts tenant_owner grants whose membership
-	// is active and not deleted: TM-8's definition of an active owner
-	// (LLD L881). Used by the P-7/P-8/P-28 guards and the I-4/I-5 escalation.
-	CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error)
+	// CountActiveOwnersActive counts tenant_owner grants whose membership is
+	// active (TM-8 definition). ownerRoleID is the Catalog UUID for
+	// "tenant_owner". Used by P-7/P-8/P-28 guards and I-4/I-5 escalation.
+	CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error)
 
-	// Grant creates an elevated role row. chk_tr_no_member enforces the
-	// role is not 'member' at DB level.
+	// Grant creates an elevated role row (role_id uuid, ADR-0009).
 	Grant(ctx context.Context, r *domain.TenantRole) (*domain.TenantRole, error)
 
-	// Revoke soft-deletes an active role row.
-	Revoke(ctx context.Context, tenantID, userID uuid.UUID, role domain.TenantRoleCode) (*domain.TenantRole, error)
+	// Revoke soft-deletes an active role row by role UUID (ADR-0009).
+	Revoke(ctx context.Context, tenantID, userID, roleID uuid.UUID) (*domain.TenantRole, error)
 
 	// SoftDeleteAllForUser cascades revocation across every elevated role
 	// held by a user (called on membership removal cascade, TR-9).

@@ -142,7 +142,7 @@ func TestDeleteMember_NonOwner_HappyPath_EmitsAllThreeEventKinds(t *testing.T) {
 	roles := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) { return nil, nil }, // not an owner
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 	}
 	deptMems := &ruDeptMemRepo{softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.DeptMembership, error) {
@@ -170,7 +170,7 @@ func TestDeleteMember_NoEventPublisherInContext_SkipsAllEmissionsButStillSucceed
 	roles := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) { return nil, nil },
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 	}
 	deptMems := &ruDeptMemRepo{softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.DeptMembership, error) {
@@ -189,7 +189,7 @@ func ownerRoleListRepo(t *testing.T, softDeleteAllForUserFn func(context.Context
 	t.Helper()
 	return &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		softDeleteAllForUserFn: softDeleteAllForUserFn,
 		countActiveOwnersFn:    countActiveOwnersFn,
