@@ -6,7 +6,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // ReconcilerStore implements port.ReconcilerStore against the BYPASSRLS
@@ -24,7 +23,7 @@ func NewReconcilerStore(pool *pgcommon.Pool) *ReconcilerStore {
 
 func (s *ReconcilerStore) ListRealmSyncPending(ctx context.Context, limit int) ([]port.RealmSyncCandidate, error) {
 	var out []port.RealmSyncCandidate
-	err := withPool(ctx, s.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, s.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id, local_accounts_enabled FROM tenants
 			WHERE realm_sync_pending = true AND deleted_at IS NULL
@@ -47,7 +46,7 @@ func (s *ReconcilerStore) ListRealmSyncPending(ctx context.Context, limit int) (
 }
 
 func (s *ReconcilerStore) ClearRealmSyncPending(ctx context.Context, tenantID uuid.UUID) error {
-	return withPool(ctx, s.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, s.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE tenants SET realm_sync_pending = false WHERE id = $1`, tenantID)
 		return err
 	})
@@ -58,7 +57,7 @@ func (s *ReconcilerStore) ClearRealmSyncPending(ctx context.Context, tenantID uu
 // tenant atomically with its TenantMembershipsPurged outbox entry.
 func (s *ReconcilerStore) ListExpiredTrialTenants(ctx context.Context, graceDays, limit int) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
-	err := withPool(ctx, s.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, s.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id FROM tenants
 			WHERE status = 'trial_expired'
@@ -88,7 +87,7 @@ func (s *ReconcilerStore) ListExpiredTrialTenants(ctx context.Context, graceDays
 // PRIMARY KEY (tenant_id, department_id) and ON CONFLICT DO NOTHING (Gap 10).
 func (s *ReconcilerStore) BackfillActivateDept(ctx context.Context, departmentID uuid.UUID, limit int) (int64, error) {
 	var n int64
-	err := withPool(ctx, s.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, s.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			WITH targets AS (
 				SELECT t.id AS tenant_id
@@ -120,7 +119,7 @@ func (s *ReconcilerStore) BackfillActivateDept(ctx context.Context, departmentID
 // parked_tenant_events_stale gauge reports them.
 func (s *ReconcilerStore) ListTenantsWithParkedEvents(ctx context.Context, limit int) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
-	err := withPool(ctx, s.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, s.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT p.tenant_id
 			FROM pending_tenant_events p

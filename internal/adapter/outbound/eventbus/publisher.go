@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
@@ -131,7 +131,7 @@ func orderingKey(env events.Envelope[json.RawMessage]) string {
 const orderingLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
 
 // enqueue writes env to the outbox, ordered by orderingKey when it has one.
-func enqueue(ctx context.Context, tx pgx.Tx, env events.Envelope[json.RawMessage]) error {
+func enqueue(ctx context.Context, tx pgcommon.Tx, env events.Envelope[json.RawMessage]) error {
 	key := orderingKey(env)
 	if key == "" {
 		return outbox.Enqueue(ctx, tx, env)

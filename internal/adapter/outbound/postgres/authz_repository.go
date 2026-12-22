@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // AuthZRepository implements port.AuthZRepository against Postgres — the
@@ -35,7 +34,7 @@ func NewAuthZRepository(pool *pgcommon.Pool) *AuthZRepository {
 // to empty slices so the service layer never sees nil collections.
 func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID, userID uuid.UUID) (*port.MembershipProjectionRow, error) {
 	var out *port.MembershipProjectionRow
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		var (
 			mStatus, tStatus, tPlan, tLocale, tResidencyMode string
 			mfaFresh                                         int
@@ -104,7 +103,7 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 			&rolesJSON, &deptsJSON,
 		)
 		if err != nil {
-			if err == pgx.ErrNoRows {
+			if err == pgcommon.ErrNoRows {
 				return nil // out stays nil — AuthZService maps that to 404
 			}
 			return err
@@ -172,7 +171,7 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 // no membership row required (AUTH-9: the automation principal has none).
 func (r *AuthZRepository) IsAutomationPrincipal(ctx context.Context, tenantID, userID uuid.UUID) (bool, error) {
 	var exists bool
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT EXISTS(
 				SELECT 1 FROM tenants

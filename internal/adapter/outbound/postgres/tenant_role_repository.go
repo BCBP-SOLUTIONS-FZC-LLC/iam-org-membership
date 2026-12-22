@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // TenantRoleRepository owns elevated grants (ADR-0009: role_code → role_id uuid).
@@ -24,7 +23,7 @@ func NewTenantRoleRepository(pool *pgcommon.Pool) *TenantRoleRepository {
 
 const tenantRoleCols = `id, tenant_id, user_id, tenant_membership_id, role_id, granted_by, record_version, created_at, updated_at, deleted_at`
 
-func scanTenantRole(row pgx.Row) (*domain.TenantRole, error) {
+func scanTenantRole(row pgcommon.Row) (*domain.TenantRole, error) {
 	var r domain.TenantRole
 	if err := row.Scan(&r.ID, &r.TenantID, &r.UserID, &r.TenantMembershipID, &r.RoleID, &r.GrantedBy, &r.RecordVersion, &r.CreatedAt, &r.UpdatedAt, &r.DeletedAt); err != nil {
 		return nil, err
@@ -54,7 +53,7 @@ func (r *TenantRoleRepository) ListByRoleID(ctx context.Context, tenantID, roleI
 
 func (r *TenantRoleRepository) listWhere(ctx context.Context, whereClause string, args ...any) ([]domain.TenantRole, error) {
 	var out []domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+tenantRoleCols+` FROM tenant_roles `+whereClause+` ORDER BY role_id`, args...)
 		if err != nil {
 			return err
@@ -76,7 +75,7 @@ func (r *TenantRoleRepository) listWhere(ctx context.Context, whereClause string
 // ownerRoleID is the Catalog UUID for "tenant_owner" (resolved from om:roles cache).
 func (r *TenantRoleRepository) CountActiveOwners(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
 	var n int
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT count(*) FROM tenant_roles
 			WHERE tenant_id = $1 AND role_id = $2 AND deleted_at IS NULL`, tenantID, ownerRoleID).Scan(&n)
@@ -88,7 +87,7 @@ func (r *TenantRoleRepository) CountActiveOwners(ctx context.Context, tenantID, 
 // Joins tenant_memberships to exclude suspended owners from the count.
 func (r *TenantRoleRepository) CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
 	var n int
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT count(*)
 			FROM   tenant_roles tr
@@ -112,7 +111,7 @@ func (r *TenantRoleRepository) Grant(ctx context.Context, tr *domain.TenantRole)
 		tr.ID = uuid.New()
 	}
 	var out *domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		// ON CONFLICT DO NOTHING for idempotent role grants (uq_tenant_roles_user_role
 		// partial index on (tenant_id, user_id, role_id) WHERE deleted_at IS NULL).
 		row := tx.QueryRow(ctx, `
@@ -123,7 +122,7 @@ func (r *TenantRoleRepository) Grant(ctx context.Context, tr *domain.TenantRole)
 			RETURNING `+tenantRoleCols,
 			tr.ID, tr.TenantID, tr.UserID, tr.TenantMembershipID, tr.RoleID, tr.GrantedBy)
 		created, err := scanTenantRole(row)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !errors.Is(err, pgcommon.ErrNoRows) {
 			return err
 		}
 		if created != nil {
@@ -147,7 +146,7 @@ func (r *TenantRoleRepository) Grant(ctx context.Context, tr *domain.TenantRole)
 
 func (r *TenantRoleRepository) Revoke(ctx context.Context, tenantID, userID, roleID uuid.UUID) (*domain.TenantRole, error) {
 	var out *domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			UPDATE tenant_roles SET deleted_at = now()
 			WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3 AND deleted_at IS NULL
@@ -155,7 +154,7 @@ func (r *TenantRoleRepository) Revoke(ctx context.Context, tenantID, userID, rol
 			tenantID, userID, roleID)
 		tr, err := scanTenantRole(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrMemberNotFound, "role grant not found")
 			}
 			return err
@@ -168,7 +167,7 @@ func (r *TenantRoleRepository) Revoke(ctx context.Context, tenantID, userID, rol
 
 func (r *TenantRoleRepository) SoftDeleteAllForUser(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.TenantRole, error) {
 	var out []domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			UPDATE tenant_roles SET deleted_at = now()
 			WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL

@@ -15,8 +15,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // DSNFromEnv builds a PostgreSQL connection URL for the application pool by
@@ -151,7 +149,7 @@ var writeRetryOpts = pgcommon.RetryOptions{
 // unchanged for service-layer classification. Contended writes retry via
 // pgcommon.RunInTxWithRetryOpts on deadlock / serialization failure.
 func (r *TxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context) error) error {
-	return wrapConnErr(pgcommon.RunInTxWithRetryOpts(ctx, r.pool, pgx.TxOptions{}, writeRetryOpts, func(ctx context.Context, tx pgx.Tx) error {
+	return wrapConnErr(pgcommon.RunInTxWithRetryOpts(ctx, r.pool, pgcommon.TxOptions{}, writeRetryOpts, func(ctx context.Context, tx pgcommon.Tx) error {
 		txCtx := port.WithTx(ctx, tx)
 		if r.events != nil {
 			txCtx = port.WithEventPublisher(txCtx, r.events)
@@ -165,24 +163,24 @@ func (r *TxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context) err
 
 // WithTx re-exports port.WithTx for existing call sites in this package's
 // tests. New code should call port.WithTx directly.
-func WithTx(ctx context.Context, tx pgx.Tx) context.Context {
+func WithTx(ctx context.Context, tx pgcommon.Tx) context.Context {
 	return port.WithTx(ctx, tx)
 }
 
 // TxFromContext re-exports port.TxFromContext for existing call sites in
 // this package's tests. New code should call port.TxFromContext directly.
-func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
+func TxFromContext(ctx context.Context) (pgcommon.Tx, bool) {
 	return port.TxFromContext(ctx)
 }
 
 // withPool runs fn inside a transaction, joining an existing one if present
 // in ctx. Used by repository helpers so a read outside a service tx still
 // binds RLS via pgcommon.RunInTx's checkout hook.
-func withPool(ctx context.Context, pool *pgcommon.Pool, fn func(pgx.Tx) error) error {
+func withPool(ctx context.Context, pool *pgcommon.Pool, fn func(pgcommon.Tx) error) error {
 	if tx, ok := port.TxFromContext(ctx); ok {
 		return wrapConnErr(fn(tx))
 	}
-	return wrapConnErr(pgcommon.RunInTx(ctx, pool, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+	return wrapConnErr(pgcommon.RunInTx(ctx, pool, pgcommon.TxOptions{}, func(ctx context.Context, tx pgcommon.Tx) error {
 		return fn(tx)
 	}))
 }
@@ -272,15 +270,14 @@ func wrapConnErr(err error) error {
 
 // IsDBUnavailable reports whether err is a database availability failure:
 // SQLSTATE class 08, 53, 57 (except 57014) or 58, a closed pool, or a
-// connection that could not be opened at all (*pgconn.ConnectError: refused,
+// connection that could not be opened at all (pgcommon.IsConnectError: refused,
 // unreachable, TLS/auth handshake failed — BUG-10; it carries no SQLSTATE, so
 // the class checks above never match it). errors.As also finds it inside
 // fmt.Errorf %w wrapping and errors.Join.
 func IsDBUnavailable(err error) bool {
-	var connectErr *pgconn.ConnectError
 	return pgcommon.IsConnectionException(err) || pgcommon.IsInsufficientResources(err) ||
 		pgcommon.IsOperatorIntervention(err) || pgcommon.IsSystemError(err) || pgcommon.IsPoolClosed(err) ||
-		errors.As(err, &connectErr)
+		pgcommon.IsConnectError(err)
 }
 
 // itoa is a tiny helper so callers can inline a LIMIT clause into a raw SQL
