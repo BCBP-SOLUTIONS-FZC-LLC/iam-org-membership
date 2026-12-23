@@ -319,7 +319,7 @@ func TestInviteWithOwnerRoleFromNonOwner(t *testing.T) {
 		body: map[string]any{
 			"email":                "tamper002@example.com",
 			"full_name":            "Tamper Test",
-			"initial_tenant_roles": []string{"tenant_owner"},
+			"initial_tenant_roles": []string{e2eOwnerRoleID.String()},
 		},
 	})
 	// Must NOT succeed silently — either reject (403/422) or drop the
@@ -344,7 +344,7 @@ func TestBodyActorIgnored(t *testing.T) {
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 		headers: ownerHeaders(realOwner, tenantID),
 		body: map[string]any{
-			"roles":    []string{"tender_admin"},
+			"roles":    []string{e2eTenderRoleID.String()},
 			"actor_id": fakeActor.String(), // stray field — must be ignored
 		},
 	})
@@ -384,7 +384,7 @@ func TestTenderAdminCannotGrantOwnerViaReconcile(t *testing.T) {
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 		headers: gatewayHeaders(elevator, tenantID, "tender_admin"),
-		body:    map[string]any{"roles": []string{"tenant_owner"}},
+		body:    map[string]any{"roles": []string{e2eOwnerRoleID.String()}},
 	})
 	assert.Equal(t, http.StatusForbidden, code,
 		"P14-PRIV-001: tender_admin must not grant tenant_owner via reconcile (got %d body=%s)", code, string(body))
@@ -409,15 +409,15 @@ func TestTenantAdminCannotGrantAdminRolesViaReconcile(t *testing.T) {
 		uuid.New(), tenantID, admin, e2eAdminRoleID)
 	require.NoError(t, err)
 
-	for _, role := range []string{"tenant_admin", "tenant_owner"} {
+	for _, roleID := range []string{e2eAdminRoleID.String(), e2eOwnerRoleID.String()} {
 		code, _, body := e.do(t, reqOpts{
 			method:  http.MethodPut,
 			path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 			headers: gatewayHeaders(admin, tenantID, "tenant_admin"),
-			body:    map[string]any{"roles": []string{role}},
+			body:    map[string]any{"roles": []string{roleID}},
 		})
 		assert.Equal(t, http.StatusForbidden, code,
-			"tenant_admin must not grant %s via reconcile (got %d body=%s)", role, code, string(body))
+			"tenant_admin must not grant %s via reconcile (got %d body=%s)", roleID, code, string(body))
 	}
 
 	var n int
@@ -490,7 +490,7 @@ func TestMemberCannotSelfElevate(t *testing.T) {
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + member.String() + "/roles",
 		headers: gatewayHeaders(member, tenantID, ""), // no elevated role
-		body:    map[string]any{"roles": []string{"tender_admin"}},
+		body:    map[string]any{"roles": []string{e2eTenderRoleID.String()}},
 	})
 	assert.Equal(t, http.StatusForbidden, code,
 		"P14-PRIV-002: unprivileged member must not self-elevate (got %d body=%s)", code, string(body))
@@ -568,7 +568,7 @@ func TestCrossTenantRoleReconcileRejected(t *testing.T) {
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantB.String() + "/members/" + targetInB.String() + "/roles",
 		headers: ownerHeaders(userA, tenantA),
-		body:    map[string]any{"roles": []string{"tender_admin"}},
+		body:    map[string]any{"roles": []string{e2eTenderRoleID.String()}},
 	})
 	assert.Equal(t, http.StatusForbidden, code,
 		"P14-CT-004: cross-tenant role reconcile must 403 (got %d body=%s)", code, string(body))

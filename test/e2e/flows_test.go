@@ -224,7 +224,7 @@ func TestReconcileRoles(t *testing.T) {
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 		headers: ownerHeaders(owner, tenantID),
-		body:    map[string]any{"roles": []string{"tender_admin"}},
+		body:    map[string]any{"roles": []string{e2eTenderRoleID.String()}},
 	})
 	require.Contains(t, []int{http.StatusOK, http.StatusNoContent}, code,
 		"P13-FLOW-007: reconcile must succeed (got %d body=%s)", code, string(body))
@@ -307,7 +307,9 @@ func TestSessionContextMatchesI8(t *testing.T) {
 	unmarshalBody(t, body, &sc)
 
 	assert.Equal(t, tenantID.String(), sc["tenant_id"])
-	assert.Equal(t, i8["roles"], sc["roles"], "x-tenant-roles source")
+	// I-8 roles is now []TenantRoleView objects (ADR-0009); P-35 roles is []string
+	// (role names). Use the backward-compat role_names field from I-8 to compare.
+	assert.Equal(t, i8["role_names"], sc["roles"], "x-tenant-roles source")
 	assert.Equal(t, i8["plan"], sc["plan"], "x-plan source")
 	assert.Equal(t, i8["feature_flags"], sc["feature_flags"], "x-feature-flags source (tenant not read-only)")
 	assert.Equal(t, i8["read_only"], sc["read_only"])
