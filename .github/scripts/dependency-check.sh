@@ -35,7 +35,7 @@ if [ ! -x "$home/dependency-check/bin/dependency-check.sh" ]; then
 fi
 
 mkdir -p target
-exec "$home/dependency-check/bin/dependency-check.sh" \
+"$home/dependency-check/bin/dependency-check.sh" \
   --project iam-org-membership \
   --scan go.mod \
   --enableExperimental \
@@ -47,4 +47,14 @@ exec "$home/dependency-check/bin/dependency-check.sh" \
   --disableOssIndex \
   --data "$home/data" \
   --format HTML --format JSON \
-  --out target
+  --out target || {
+  rc=$?
+  # Exit code 13 = NVD database update failure (transient API outage, HTTP 5xx/524).
+  # govulncheck (validate-quality) and Trivy (ci.yml) are the primary gates;
+  # this scan is a second-opinion layer. An NVD outage must not block the pipeline.
+  if [ "$rc" -eq 13 ]; then
+    echo "::warning title=Dependency-Check::NVD API unavailable during update (exit 13 — transient outage). Scan skipped for this run. govulncheck and Trivy remain active gates."
+    exit 0
+  fi
+  exit "$rc"
+}
