@@ -354,4 +354,130 @@
     <cve>CVE-2022-41943</cve>
   </suppress>
 
+  <!-- ── Scan 3 (run 51212563184, 2026-12-23) ─────────────────────────────── -->
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name (grpc:grpc). Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/googlecloudplatform/grpc\-gcp\-go/grpcgcp@.*$</packageUrl>
+    <cve>CVE-2020-7768</cve>
+    <cve>CVE-2023-33953</cve>
+    <cve>CVE-2023-44487</cve>
+    <cve>CVE-2026-33186</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name (opentelemetry:opentelemetry). Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/googlecloudplatform/opentelemetry\-operations\-go/detectors/gcp@.*$</packageUrl>
+    <cve>CVE-2026-24051</cve>
+    <cve>CVE-2026-29181</cve>
+    <cve>CVE-2026-39883</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/andybalholm/brotli@.*$</packageUrl>
+    <cve>CVE-2026-111497</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CVE-2024-52338 is for Apache Arrow C++ / Java, not the Go port. CPE match by name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/apache/arrow/go/v10@.*$</packageUrl>
+    <cve>CVE-2024-52338</cve>
+    <cve>CVE-2026-111497</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/cloudflare/golz4@.*$</packageUrl>
+    <cve>CVE-2014-125026</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (pulled in by golangci-lint's gosec); not compiled into iam-org-membership. CVE-2026-44454 affects coder/coder, a different product matched by name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/coder/websocket@.*$</packageUrl>
+    <cve>CVE-2024-27918</cve>
+    <cve>CVE-2026-44454</cve>
+    <cve>CVE-2026-46354</cve>
+    <cve>CVE-2026-55075</cve>
+    <cve>CVE-2026-55076</cve>
+    <cve>CVE-2026-55077</cve>
+    <cve>CVE-2026-55427</cve>
+    <cve>CVE-2026-55428</cve>
+    <cve>CVE-2026-55429</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name (wincred_project). Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/danieljoos/wincred@.*$</packageUrl>
+    <cve>CVE-2021-23399</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>Compiled into integration tests only (through testcontainers-go), never into a production binary. CVEs are for the Docker distribution registry server, matched by name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/distribution/reference@.*$</packageUrl>
+    <cve>CVE-2026-33540</cve>
+    <cve>CVE-2026-35172</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. envoyproxy/go-control-plane is a Go xDS API client; CVEs are for the Envoy proxy server. CPE match by name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/envoyproxy/go\-control\-plane@.*$</packageUrl>
+    <cve>CVE-2026-27706</cve>
+    <cve>CVE-2026-30242</cve>
+    <cve>CVE-2026-30244</cve>
+    <cve>CVE-2026-39374</cve>
+    <cve>CVE-2026-46558</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name (plane:plane). Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/envoyproxy/go\-control\-plane/ratelimit@.*$</packageUrl>
+    <cve>CVE-2026-27706</cve>
+    <cve>CVE-2026-30242</cve>
+    <cve>CVE-2026-30244</cve>
+    <cve>CVE-2026-39374</cve>
+    <cve>CVE-2026-46558</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name. Owner: IAM Team (iam-org-membership).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/envoyproxy/go\-control\-plane/envoy@.*$</packageUrl>
+    <cve>CVE-2026-111497</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CPE match by name (jwt_project:jwt). Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/form3tech\-oss/jwt\-go@.*$</packageUrl>
+    <cve>CVE-2025-45770</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>Compiled in (through swaggo/swag's go-openapi/spec, docs/swagger/docs.go). CVE-2022-4742 is prototype pollution in the JavaScript npm package json-pointer (index.js), a different project. OSV: no known vulnerabilities for go-openapi/jsonpointer at this version; govulncheck clean. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/go\-openapi/jsonpointer@.*$</packageUrl>
+    <cve>CVE-2022-4742</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. go-quicktest/qt is a Go test helper; CVEs are for the Qt C++ framework matched by name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/go\-quicktest/qt@.*$</packageUrl>
+    <cve>CVE-2011-3193</cve>
+    <cve>CVE-2015-1290</cve>
+    <cve>CVE-2017-10904</cve>
+    <cve>CVE-2018-19870</cve>
+    <cve>CVE-2018-19873</cve>
+    <cve>CVE-2018-21035</cve>
+    <cve>CVE-2020-0570</cve>
+    <cve>CVE-2022-25634</cve>
+    <cve>CVE-2023-32763</cve>
+    <cve>CVE-2023-37369</cve>
+    <cve>CVE-2023-38197</cve>
+    <cve>CVE-2024-36048</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. go-sql-driver/mysql is a Go MySQL client; CVE-2017-15945 is for MySQL server. CPE match by name. Owner: IAM Team (iam-org-membership).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/go\-sql\-driver/mysql@.*$</packageUrl>
+    <cve>CVE-2017-15945</cve>
+  </suppress>
+
 </suppressions>
