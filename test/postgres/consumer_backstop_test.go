@@ -62,11 +62,11 @@ func TestBackstop_CreatesMissingTenantViaI1(t *testing.T) {
 	assert.Equal(t, "pro", plan)
 	assert.Equal(t, "trial", status)
 
-	var role string
+	var roleID uuid.UUID
 	require.NoError(t, fx.rawPool.QueryRow(ctx,
-		`SELECT tr.role_code FROM tenant_roles tr JOIN tenant_memberships tm ON tm.id = tr.tenant_membership_id
-		 WHERE tm.tenant_id = $1 AND tm.user_id = $2 AND tm.status = 'active'`, tenantID, owner).Scan(&role))
-	assert.Equal(t, "tenant_owner", role, "owner_user_id becomes the tenant_owner")
+		`SELECT tr.role_id FROM tenant_roles tr JOIN tenant_memberships tm ON tm.id = tr.tenant_membership_id
+		 WHERE tm.tenant_id = $1 AND tm.user_id = $2 AND tm.status = 'active'`, tenantID, owner).Scan(&roleID))
+	assert.Equal(t, pgOwnerRoleID, roleID, "owner_user_id becomes the tenant_owner")
 
 	var depts int
 	require.NoError(t, fx.rawPool.QueryRow(ctx, `SELECT count(*) FROM tenant_departments WHERE tenant_id = $1`, tenantID).Scan(&depts))

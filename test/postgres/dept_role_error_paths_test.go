@@ -410,7 +410,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 		first, err := repo.Grant(tctx, tr)
 		require.NoError(t, err)
 		require.NotNil(t, first)
-		assert.Equal(t, domain.RoleTenantAdmin, first.RoleName)
+		assert.Equal(t, pgAdminRoleID, first.RoleID)
 
 		tr2 := &domain.TenantRole{
 			TenantID:           tenantID,
@@ -502,8 +502,8 @@ func TestDRepo_TenantRole(t *testing.T) {
 		require.NoError(t, err)
 
 		_, err = rawPool.Exec(ctx, `
-			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, role_name, granted_by)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'tenant_admin', $5)`,
+			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)`,
 			tenantID, userID, memID, pgAdminRoleID, grantedBy)
 		require.NoError(t, err)
 
@@ -513,6 +513,6 @@ func TestDRepo_TenantRole(t *testing.T) {
 		deleted, err := repo.SoftDeleteAllForUser(tctx, tenantID, userID)
 		require.NoError(t, err)
 		assert.Len(t, deleted, 1, "SoftDeleteAllForUser must return the soft-deleted role")
-		assert.Equal(t, domain.RoleTenantAdmin, deleted[0].RoleName)
+		assert.Equal(t, pgAdminRoleID, deleted[0].RoleID)
 	})
 }

@@ -502,7 +502,8 @@ func TestTRG3_NoOpUpdateDoesNotBumpVersion(t *testing.T) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// TR-7 / chk_tr_no_member: INSERT with role_code='member' rejected.
+// TR-7 / chk_tr_role_id_not_nil: INSERT with nil role_id rejected (ADR-0009).
+// member role prohibition is now app-side only (chk_tr_no_member was dropped by 000015).
 // ─────────────────────────────────────────────────────────────────────────
 func TestTR7_MemberRoleRejected(t *testing.T) {
 	t.Parallel()
@@ -520,13 +521,13 @@ func TestTR7_MemberRoleRejected(t *testing.T) {
 			return err
 		}
 		_, err := tx.Exec(ctx,
-			`INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-			 VALUES ($1, $2, $3, 'member', $2)`,
-			tenantA, userID, membershipID)
+			`INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+			 VALUES ($1, $2, $3, $4, $2)`,
+			tenantA, userID, membershipID, uuid.Nil)
 		return err
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "chk_tr_no_member")
+	assert.Contains(t, err.Error(), "chk_tr_role_id_not_nil")
 }
 
 // ─────────────────────────────────────────────────────────────────────────

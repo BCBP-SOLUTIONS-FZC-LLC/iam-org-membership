@@ -28,12 +28,12 @@ func TestTenantRoster_ListRoster_ActiveMembersRolesAndDepartments(t *testing.T) 
 	// Second elevated role on the owner, a revoked role, a department for the
 	// owner, a plain member, a suspended member and a left member.
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		SELECT gen_random_uuid(), $1, $2, tm.id, 'tender_admin', $2 FROM tenant_memberships tm WHERE tm.tenant_id=$1 AND tm.user_id=$2`, tenantID, ownerID)
+		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		SELECT gen_random_uuid(), $1, $2, tm.id, $3, $2 FROM tenant_memberships tm WHERE tm.tenant_id=$1 AND tm.user_id=$2`, tenantID, ownerID, pgTenderRoleID)
 	require.NoError(t, err)
 	_, err = fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by, deleted_at)
-		SELECT gen_random_uuid(), $1, $2, tm.id, 'tenant_admin', $2, now() FROM tenant_memberships tm WHERE tm.tenant_id=$1 AND tm.user_id=$2`, tenantID, ownerID)
+		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by, deleted_at)
+		SELECT gen_random_uuid(), $1, $2, tm.id, $3, $2, now() FROM tenant_memberships tm WHERE tm.tenant_id=$1 AND tm.user_id=$2`, tenantID, ownerID, pgAdminRoleID)
 	require.NoError(t, err)
 	deptID := seedDeptMember(t, ctx, fx, tenantID, ownerID, "approver")
 

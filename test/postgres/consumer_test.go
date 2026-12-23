@@ -333,8 +333,8 @@ func TestConsumer_TenantOffboarded_GDPRWipe_DeletesAllChildRows(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = rawPool.Exec(ctx,
-		`INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by) VALUES ($1, $2, $3, 'tenant_owner', $2)`,
-		tenantID, userID, membershipID)
+		`INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by) VALUES ($1, $2, $3, $4, $2)`,
+		tenantID, userID, membershipID, pgOwnerRoleID)
 	require.NoError(t, err)
 
 	_, err = rawPool.Exec(ctx,

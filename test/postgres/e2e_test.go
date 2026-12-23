@@ -326,9 +326,9 @@ func TestFullRemovalCascade(t *testing.T) {
 		VALUES (gen_random_uuid(), $1, $2, 'active') RETURNING id`,
 		tenantID, user1ID).Scan(&user1MemID))
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES (gen_random_uuid(), $1, $2, $3, 'tender_admin', $4)`,
-		tenantID, user1ID, user1MemID, ownerID)
+		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)`,
+		tenantID, user1ID, user1MemID, pgTenderRoleID, ownerID)
 	require.NoError(t, err)
 	deptID := seedSystemDept(t, ctx, fx.CatalogDepts, "ENG_E2E5", "Eng E2E5")
 	activateDept(t, ctx, fx.rawPool, tenantID, deptID)
@@ -665,9 +665,9 @@ func TestReassignOwnerFlow(t *testing.T) {
 		VALUES (gen_random_uuid(), $1, $2, 'active') RETURNING id`,
 		tenantID, newOwnerID).Scan(&newOwnerMembershipID))
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES ($1, $2, $3, 'tender_admin', $2)`,
-		tenantID, newOwnerID, newOwnerMembershipID)
+		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES ($1, $2, $3, $4, $2)`,
+		tenantID, newOwnerID, newOwnerMembershipID, pgTenderRoleID)
 	require.NoError(t, err)
 
 	tctx := withSystemAndTenant(ctx, tenantID)
