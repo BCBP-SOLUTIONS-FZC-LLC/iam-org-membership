@@ -44,6 +44,12 @@ var (
 	DeptFinID = uuid.MustParse("de010004-0000-0000-0000-000000000004")
 	DeptLegID = uuid.MustParse("de010005-0000-0000-0000-000000000005")
 	DeptOpsID = uuid.MustParse("de010006-0000-0000-0000-000000000006") // non-system, is_active=true
+
+	// Fixed Catalog role IDs — mirrors pgTestRoleCatalog UUIDs (ADR-0009).
+	ScenarioOwnerRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000001")
+	ScenarioAdminRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000002")
+	ScenarioTenderRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000003")
+	ScenarioMemberRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000004")
 )
 
 // ── Go-level fakes for all external service clients ───────────────────────────
@@ -74,7 +80,12 @@ func (c *scenarioCatalogClient) Plans(_ context.Context) ([]port.CatalogPlan, er
 }
 
 func (c *scenarioCatalogClient) Roles(_ context.Context, _ uuid.UUID) ([]port.CatalogRole, error) {
-	return nil, nil // integration tests rely on the real catalog service or don't need roles
+	return []port.CatalogRole{
+		{ID: ScenarioOwnerRoleID, Name: "tenant_owner", DisplayName: "Owner", IsActive: true, RequiresMFA: true},
+		{ID: ScenarioAdminRoleID, Name: "tenant_admin", DisplayName: "Admin", IsActive: true},
+		{ID: ScenarioTenderRoleID, Name: "tender_admin", DisplayName: "Tender Admin", IsActive: true},
+		{ID: ScenarioMemberRoleID, Name: "member", DisplayName: "Member", IsActive: true},
+	}, nil
 }
 
 var _ port.CatalogAdminClient = (*scenarioCatalogClient)(nil)

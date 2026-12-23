@@ -403,7 +403,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleID:             uuid.Nil, RoleName: domain.RoleTenantAdmin,
+			RoleID:             pgAdminRoleID, RoleName: domain.RoleTenantAdmin,
 			GrantedBy: grantedBy,
 		}
 
@@ -416,7 +416,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleID:             uuid.Nil, RoleName: domain.RoleTenantAdmin,
+			RoleID:             pgAdminRoleID, RoleName: domain.RoleTenantAdmin,
 			GrantedBy: grantedBy,
 		}
 		second, err := repo.Grant(tctx, tr2)
@@ -502,9 +502,9 @@ func TestDRepo_TenantRole(t *testing.T) {
 		require.NoError(t, err)
 
 		_, err = rawPool.Exec(ctx, `
-			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-			VALUES (gen_random_uuid(), $1, $2, $3, 'tenant_admin', $4)`,
-			tenantID, userID, memID, grantedBy)
+			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, role_name, granted_by)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'tenant_admin', $5)`,
+			tenantID, userID, memID, pgAdminRoleID, grantedBy)
 		require.NoError(t, err)
 
 		tctx := withTenant(ctx, tenantID)

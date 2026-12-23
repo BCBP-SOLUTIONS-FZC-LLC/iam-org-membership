@@ -4,32 +4,165 @@
   Rules mirror platform-gincommon and commercial-billing.
 
   The only place a finding may be suppressed. Every entry requires:
-    - a <notes> element with: reason, owner, and an expiry date in the
-      <notes> body (entries without an expiry are refused in review)
+    - a <notes> element with: reason, owner, and an expiry
     - a <until> attribute on the outer <suppress> element
 
   The Go analyzer scans `go list -m all` (the full module graph, not just
-  compiled packages). CVEs are listed one per <suppress> so a new CVE on
-  the same module still fails the scan.
+  compiled packages). CVEs are listed one per <cve> so a new CVE on the
+  same module still fails the scan.
 
-  Add suppressions here when OWASP Dependency-Check flags a module as CVSS >= 7
-  that is confirmed as a false positive (via govulncheck and OSV cross-check)
-  or is only in the tool/test graph (not compiled into the production binary).
-
-  First full scan must be run in CI before this file is populated.
-  Track scan results in: target/dependency-check-report.html
+  Confirmed false positives from first CI scan (run 51113275181, 2026-12-22):
+  Cross-checked against govulncheck (`make vuln-check`: no findings) and OSV.
+  Every suppressed module is in the tool/test-tool graph only, never compiled
+  into cmd/server, cmd/reconciler, or cmd/migrate, except where noted.
 -->
-<suppressions
-  xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
 
-  <!--
-    No suppressions yet. The first CI scan will produce a report at
-    target/dependency-check-report.html. For each finding at CVSS >= 7:
-      1. Cross-check with govulncheck (make vuln-check) and OSV (osv.dev)
-      2. If confirmed false positive: add a <suppress> entry with:
-           - <notes>: reason + owner + expiry
-           - <until>: expiry date (YYYY-MM-DD, max 90 days for CVEs, 1 year for FPs)
-      3. If confirmed true positive: update the affected dependency.
-  -->
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (golangci-lint tool dependency); not compiled into iam-org-membership (cmd/server, cmd/reconciler, cmd/migrate) or any of its tests (go list -deps -test, with the integration, e2e, and helm build tags; checked 2026-12-22). A Go linter (golangci-lint's tool dependency) matched to the Xen hypervisor's CPE by name. Owner: IAM Team (iam-org-membership). Same finding and reason as commercial-billing suppression file.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/xen0n/gosmopolitan@.*$</packageUrl>
+    <cve>CVE-2011-1763</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (tool and indirect test-tool dependencies); not compiled into iam-org-membership (cmd/server, cmd/reconciler, cmd/migrate) or any of its tests (go list -deps -test, with the integration, e2e, and helm build tags; checked 2026-12-22). The CPE match is by name — go-gitlab is a Go API client for GitLab, not the GitLab server itself. Owner: IAM Team (iam-org-membership). Same finding and reason as commercial-billing suppression file.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/xanzy/go\-gitlab@.*$</packageUrl>
+    <cve>CVE-2017-0919</cve>
+    <cve>CVE-2017-0921</cve>
+    <cve>CVE-2017-12426</cve>
+    <cve>CVE-2018-14364</cve>
+    <cve>CVE-2018-14602</cve>
+    <cve>CVE-2018-14603</cve>
+    <cve>CVE-2018-15472</cve>
+    <cve>CVE-2018-17449</cve>
+    <cve>CVE-2018-17451</cve>
+    <cve>CVE-2018-17452</cve>
+    <cve>CVE-2018-17455</cve>
+    <cve>CVE-2018-19856</cve>
+    <cve>CVE-2018-20229</cve>
+    <cve>CVE-2018-8971</cve>
+    <cve>CVE-2019-10112</cve>
+    <cve>CVE-2019-10113</cve>
+    <cve>CVE-2019-10114</cve>
+    <cve>CVE-2019-10640</cve>
+    <cve>CVE-2019-13003</cve>
+    <cve>CVE-2019-15575</cve>
+    <cve>CVE-2019-15576</cve>
+    <cve>CVE-2019-15589</cve>
+    <cve>CVE-2019-15736</cve>
+    <cve>CVE-2019-5486</cve>
+    <cve>CVE-2019-6240</cve>
+    <cve>CVE-2019-6797</cve>
+    <cve>CVE-2019-9174</cve>
+    <cve>CVE-2019-9217</cve>
+    <cve>CVE-2019-9218</cve>
+    <cve>CVE-2019-9220</cve>
+    <cve>CVE-2019-9222</cve>
+    <cve>CVE-2019-9223</cve>
+    <cve>CVE-2019-9485</cve>
+    <cve>CVE-2020-10087</cve>
+    <cve>CVE-2020-10954</cve>
+    <cve>CVE-2020-11505</cve>
+    <cve>CVE-2020-13274</cve>
+    <cve>CVE-2020-13296</cve>
+    <cve>CVE-2020-13302</cve>
+    <cve>CVE-2020-13304</cve>
+    <cve>CVE-2020-13306</cve>
+    <cve>CVE-2020-13309</cve>
+    <cve>CVE-2020-13315</cve>
+    <cve>CVE-2020-13321</cve>
+    <cve>CVE-2020-13340</cve>
+    <cve>CVE-2020-7968</cve>
+    <cve>CVE-2021-22189</cve>
+    <cve>CVE-2021-39908</cve>
+    <cve>CVE-2021-39913</cve>
+    <cve>CVE-2021-39937</cve>
+    <cve>CVE-2022-2326</cve>
+    <cve>CVE-2022-2428</cve>
+    <cve>CVE-2022-2931</cve>
+    <cve>CVE-2022-3031</cve>
+    <cve>CVE-2022-3060</cve>
+    <cve>CVE-2022-3283</cve>
+    <cve>CVE-2022-3613</cve>
+    <cve>CVE-2022-4037</cve>
+    <cve>CVE-2022-4138</cve>
+    <cve>CVE-2023-0756</cve>
+    <cve>CVE-2023-3904</cve>
+    <cve>CVE-2023-3917</cve>
+    <cve>CVE-2023-5226</cve>
+    <cve>CVE-2024-45409</cve>
+    <cve>CVE-2025-10858</cve>
+    <cve>CVE-2025-1677</cve>
+    <cve>CVE-2025-21613</cve>
+    <cve>CVE-2025-21614</cve>
+    <cve>CVE-2025-4979</cve>
+    <cve>CVE-2026-129252</cve>
+    <cve>CVE-2026-14814</cve>
+    <cve>CVE-2026-41506</cve>
+    <cve>CVE-2026-45022</cve>
+    <cve>CVE-2026-45570</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (tool and indirect test-tool dependencies); not compiled into iam-org-membership (cmd/server, cmd/reconciler, cmd/migrate) or any of its tests (go list -deps -test, with the integration, e2e, and helm build tags; checked 2026-12-22). The CPE match is by name — urfave/cli is a Go CLI framework; CVE-2024-52308 is a GitHub CLI vuln, CVE-2026-48501 is unrelated. Owner: IAM Team (iam-org-membership). Same finding and reason as commercial-billing suppression file.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/urfave/cli/v2@.*$</packageUrl>
+    <cve>CVE-2024-52308</cve>
+    <cve>CVE-2026-48501</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (tool and indirect test-tool dependencies); not compiled into iam-org-membership (cmd/server, cmd/reconciler, cmd/migrate) or any of its tests (go list -deps -test, with the integration, e2e, and helm build tags; checked 2026-12-22). The CPE match is by name — otelgrpc is a Go OpenTelemetry instrumentation package; the CVEs are for the C++ or Java gRPC implementations. Owner: IAM Team (iam-org-membership). Same finding and reason as commercial-billing suppression file.</notes>
+    <packageUrl regex="true">^pkg:golang/go\.opentelemetry\.io/contrib/instrumentation/google\.golang\.org/grpc/otelgrpc@.*$</packageUrl>
+    <cve>CVE-2017-7860</cve>
+    <cve>CVE-2017-7861</cve>
+    <cve>CVE-2017-8359</cve>
+    <cve>CVE-2017-9431</cve>
+    <cve>CVE-2020-7768</cve>
+    <cve>CVE-2023-33953</cve>
+    <cve>CVE-2023-44487</cve>
+    <cve>CVE-2026-33186</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (tool and indirect test-tool dependencies); not compiled into iam-org-membership (cmd/server, cmd/reconciler, cmd/migrate) or any of its tests (go list -deps -test, with the integration, e2e, and helm build tags; checked 2026-12-22). The CPE match is by name — modernc.org/file is a pure-Go file abstraction; CVEs are for the Unix `file` command (C). Owner: IAM Team (iam-org-membership). Same finding and reason as commercial-billing suppression file.</notes>
+    <packageUrl regex="true">^pkg:golang/modernc\.org/file@.*$</packageUrl>
+    <cve>CVE-2007-1536</cve>
+    <cve>CVE-2014-9653</cve>
+    <cve>CVE-2019-18218</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (tool and indirect test-tool dependencies); not compiled into iam-org-membership (cmd/server, cmd/reconciler, cmd/migrate) or any of its tests (go list -deps -test, with the integration, e2e, and helm build tags; checked 2026-12-22). The CPE match is by name — modernc.org/sqlite is a pure-Go SQLite port; CVEs are for the SQLite C library itself. Owner: IAM Team (iam-org-membership). Same finding and reason as commercial-billing suppression file.</notes>
+    <packageUrl regex="true">^pkg:golang/modernc\.org/sqlite@.*$</packageUrl>
+    <cve>CVE-2015-3414</cve>
+    <cve>CVE-2015-3415</cve>
+    <cve>CVE-2015-3416</cve>
+    <cve>CVE-2015-3717</cve>
+    <cve>CVE-2015-5895</cve>
+    <cve>CVE-2017-10989</cve>
+    <cve>CVE-2018-20346</cve>
+    <cve>CVE-2018-20505</cve>
+    <cve>CVE-2018-20506</cve>
+    <cve>CVE-2018-8740</cve>
+    <cve>CVE-2019-19646</cve>
+    <cve>CVE-2020-11655</cve>
+    <cve>CVE-2020-11656</cve>
+    <cve>CVE-2020-13630</cve>
+    <cve>CVE-2022-35737</cve>
+    <cve>CVE-2023-7104</cve>
+    <cve>CVE-2025-6965</cve>
+    <cve>CVE-2025-70873</cve>
+    <cve>CVE-2026-11824</cve>
+    <cve>CVE-2026-119373</cve>
+    <cve>CVE-2026-119374</cve>
+    <cve>CVE-2026-119379</cve>
+    <cve>CVE-2026-119586</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only (tool and indirect test-tool dependencies); not compiled into iam-org-membership (cmd/server, cmd/reconciler, cmd/migrate) or any of its tests (go list -deps -test, with the integration, e2e, and helm build tags; checked 2026-12-22). The CPE match is by name — sigs.k8s.io/yaml is a Go YAML library; CVE-2022-3064 is for the Ruby yaml gem. Owner: IAM Team (iam-org-membership). Same finding and reason as commercial-billing suppression file.</notes>
+    <packageUrl regex="true">^pkg:golang/sigs\.k8s\.io/yaml@.*$</packageUrl>
+    <cve>CVE-2022-3064</cve>
+  </suppress>
 
 </suppressions>

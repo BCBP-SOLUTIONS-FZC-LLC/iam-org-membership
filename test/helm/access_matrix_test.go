@@ -94,10 +94,12 @@ var wantPrincipals = map[string][]op{
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
 	},
 	// Notification router — C-IAM-5 members, I-17 plan-context, I-9 locale
-	// (GET, notPaths keep P-4 and O-10 out) and I-8 memberships.
+	// (GET, notPaths keep P-4 and O-10 out), I-8 memberships, and
+	// ADR-0009 list-by-role (GET */roles/*/members for Director/MD routing).
 	trustDomain + "/ns/notification/sa/notification-router": {
 		{Methods: []string{"GET"}, Paths: []string{"*/locale", "*/members", "*/plan-context"}, NotPaths: []string{"/api/v1/operator/*", "/api/v1/tenants/*"}},
 		{Methods: []string{"GET"}, Paths: []string{"*/memberships"}, NotPaths: []string{"/api/v1/tenants/*"}},
+		{Methods: []string{"GET"}, Paths: []string{"*/roles/*/members"}, NotPaths: []string{"/api/v1/operator/*", "/api/v1/tenants/*"}},
 	},
 	// LLM API (Retrieval & Generation) — I-8 only. Shares tender-app with Tender Service.
 	trustDomain + "/ns/tender-app/sa/llm-retrieval-generation": {

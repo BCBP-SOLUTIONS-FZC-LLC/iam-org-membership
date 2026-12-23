@@ -111,10 +111,10 @@ spec:
               - "*/plan-context"
     {{- end }}
     {{- if .Values.tenderCaller.enabled }}
-    # Tender Service — I-19 GET */eligibility, I-20 GET */departments,
-    # I-22 GET */owner-contact (CD-19).
+    # Tender Service — I-20 GET */departments, I-22 GET */owner-contact (CD-19).
     # notPaths excludes the public /api/v1/tenants/* surface so suffix matches
     # only the internal /api/v1/internal/tenants/:id/* routes.
+    # I-19 GET */eligibility is Workflow-only (see workflowCallers rule below).
     - from:
         - source:
             namespaces:
@@ -123,7 +123,6 @@ spec:
         - operation:
             methods: ["GET"]
             paths:
-              - "*/eligibility"
               - "*/departments"
               - "*/owner-contact"
             notPaths:
