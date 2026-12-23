@@ -477,7 +477,7 @@ func TestRevoke_CrossTenant(t *testing.T) {
 func TestReconcileRoles_InvalidUserID(t *testing.T) {
 	h := &MembershipHandler{}
 	tenant := uuid.New()
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, tenantOwnerCtx(tenant))
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, tenantOwnerCtx(tenant))
 	setParams(c, "id", tenant.String(), "user_id", "bogus")
 	h.ReconcileRoles(c)
 	assertErrorCode(t, w, http.StatusBadRequest, "VALIDATION_ERROR")
@@ -486,7 +486,7 @@ func TestReconcileRoles_InvalidUserID(t *testing.T) {
 func TestReconcileRoles_MissingIdentity(t *testing.T) {
 	h := &MembershipHandler{}
 	tenant := uuid.New()
-	c, w := buildCtx(http.MethodPut, "/", `{"roles":["tender_admin"]}`, nil)
+	c, w := buildCtx(http.MethodPut, "/", `{"roles":["11111111-1111-1111-1111-111111111111"]}`, nil)
 	setParams(c, "id", tenant.String(), "user_id", uuid.New().String())
 	h.ReconcileRoles(c)
 	assertErrorCode(t, w, http.StatusUnauthorized, "MISSING_IDENTITY_HEADERS")

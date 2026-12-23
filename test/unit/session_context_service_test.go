@@ -41,16 +41,41 @@ func scRow(status domain.MembershipStatus, sub domain.SubscriptionStatus) *port.
 		MFAFreshnessSeconds: 900,
 		ResidencyMode:       domain.ResidencyMode("strict"),
 		TenantFeatureFlags:  map[string]any{"beta_x": true, "off_flag": false},
-		Roles:               []domain.TenantRoleCode{domain.RoleTenantAdmin},
+		RoleIDs:             []uuid.UUID{uuid.Nil},
 	}
 }
+
+// scRoleCatalog maps uuid.Nil → "tenant_admin" so that scRow's RoleIDs field
+// (which uses uuid.Nil as a placeholder for the elevated role) resolves to the
+// expected name for TestSessionContext_MatchesI8Projection (ADR-0009).
+type scRoleCatalog struct{}
+
+func (c *scRoleCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return []domain.CatalogRole{
+		{ID: uuid.Nil, Name: domain.RoleTenantAdmin, IsActive: true},
+	}, nil
+}
+func (c *scRoleCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
+	if roleID == uuid.Nil {
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenantAdmin, IsActive: true}, nil
+	}
+	return nil, nil
+}
+func (c *scRoleCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
+	if name == domain.RoleTenantAdmin {
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenantAdmin, IsActive: true}, nil
+	}
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*scRoleCatalog)(nil)
 
 func scService(row *port.MembershipProjectionRow, tenants *scTenantGetter) *service.SessionContextService {
 	repo := &fakeAuthZRepo{findFn: func(context.Context, uuid.UUID, uuid.UUID) (*port.MembershipProjectionRow, error) {
 		return row, nil
 	}}
 	plans := &fakePlanReader{plan: &domain.Plan{Code: domain.PlanStarter, FeatureSet: map[string]any{"ai_drafting": true}}}
-	authz := service.NewAuthZService(repo, plans, &fakeDeptReader{}, nil)
+	authz := service.NewAuthZService(repo, plans, &fakeDeptReader{}, nil).WithRoles(&scRoleCatalog{})
 	return service.NewSessionContextService(authz, tenants)
 }
 
@@ -75,7 +100,7 @@ func TestSessionContext_MatchesI8Projection(t *testing.T) {
 	assert.Equal(t, tenantID, sc.TenantID)
 	roles := make([]string, len(sc.Roles))
 	for i, r := range sc.Roles {
-		roles[i] = string(r)
+		roles[i] = r.RoleName
 	}
 	assert.Equal(t, "member,tenant_admin", strings.Join(roles, ","), "x-tenant-roles")
 	require.Len(t, sc.Departments, 1)
@@ -112,7 +137,7 @@ func TestSessionContext_ReadOnlyFlagNotDuplicated(t *testing.T) {
 // No roles / departments are [] (never nil), so the JSON is never null.
 func TestSessionContext_EmptyCollectionsNotNil(t *testing.T) {
 	row := scRow(domain.MembershipActive, domain.StatusTrial)
-	row.Roles = nil
+	row.RoleIDs = nil
 	row.TenantFeatureFlags = nil
 	repo := &fakeAuthZRepo{findFn: func(context.Context, uuid.UUID, uuid.UUID) (*port.MembershipProjectionRow, error) {
 		return row, nil
@@ -120,7 +145,7 @@ func TestSessionContext_EmptyCollectionsNotNil(t *testing.T) {
 	authz := service.NewAuthZService(repo, &fakePlanReader{err: errors.New("catalog down")}, &fakeDeptReader{}, nil)
 	sc, err := service.NewSessionContextService(authz, scTenant()).Get(context.Background(), uuid.New(), uuid.New())
 	require.NoError(t, err)
-	assert.Equal(t, []domain.TenantRoleCode{domain.RoleMember}, sc.Roles, "derived member role only")
+	assert.Equal(t, []domain.TenantRoleView{{RoleName: domain.RoleMember}}, sc.Roles, "derived member role only")
 	assert.NotNil(t, sc.Departments)
 	assert.Empty(t, sc.Departments)
 	assert.NotNil(t, sc.FeatureFlags)
@@ -195,7 +220,7 @@ func TestSessionContext_DoesNotAliasProjection(t *testing.T) {
 	deptID := uuid.New()
 	proj := &service.MembershipProjection{
 		Status:       domain.MembershipActive,
-		Roles:        []domain.TenantRoleCode{domain.RoleMember, domain.RoleTenantAdmin},
+		Roles:        []domain.TenantRoleView{{RoleName: domain.RoleMember}, {RoleName: domain.RoleTenantAdmin}},
 		Departments:  []domain.DeptMembershipView{{DepartmentID: deptID, RoleLevel: domain.DeptReviewer}},
 		FeatureFlags: []string{"ai_drafting"},
 	}
@@ -203,11 +228,11 @@ func TestSessionContext_DoesNotAliasProjection(t *testing.T) {
 
 	sc, err := svc.Get(context.Background(), uuid.New(), uuid.New())
 	require.NoError(t, err)
-	sc.Roles[0] = domain.RoleTenantOwner
+	sc.Roles[0] = domain.TenantRoleView{RoleName: domain.RoleTenantOwner}
 	sc.Departments[0].RoleLevel = domain.DeptApprover
 	sc.FeatureFlags[0] = "changed"
 
-	assert.Equal(t, domain.RoleMember, proj.Roles[0])
+	assert.Equal(t, domain.TenantRoleView{RoleName: domain.RoleMember}, proj.Roles[0])
 	assert.Equal(t, domain.DeptReviewer, proj.Departments[0].RoleLevel)
 	assert.Equal(t, "ai_drafting", proj.FeatureFlags[0])
 }

@@ -375,9 +375,9 @@ func seedTenantWithOwner(t testing.TB, ctx context.Context, fx *testFixtures, sl
 		RETURNING id`, tenantID, ownerID).Scan(&memID)
 	require.NoError(t, err)
 	_, err = fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES (gen_random_uuid(), $1, $2, $3, 'tenant_owner', $2)`,
-		tenantID, ownerID, memID)
+		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, $2)`,
+		tenantID, ownerID, memID, pgOwnerRoleID)
 	require.NoError(t, err)
 	return tenantID, ownerID
 }

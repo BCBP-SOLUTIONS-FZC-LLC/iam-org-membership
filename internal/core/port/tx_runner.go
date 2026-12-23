@@ -3,7 +3,7 @@ package port
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 )
 
 // TxRunner is the seam services use to run business writes and event
@@ -19,20 +19,20 @@ type TxRunner interface {
 }
 
 // txKey is the context key WithTx/TxFromContext use to carry the active
-// pgx.Tx. Lives here (not in adapter/outbound/postgres) so outbound adapters
+// pgcommon.Tx. Lives here (not in adapter/outbound/postgres) so outbound adapters
 // outside the postgres package — e.g. eventbus.Publisher.Enqueue — can read
 // the tx without importing another outbound adapter, which go-arch-lint
 // forbids (adapters_outbound components may not depend on each other).
 type txKey struct{}
 
-// WithTx stores the active pgx.Tx in ctx so repository helpers and
+// WithTx stores the active pgcommon.Tx in ctx so repository helpers and
 // EventPublisher.Enqueue join the same transaction.
-func WithTx(ctx context.Context, tx pgx.Tx) context.Context {
+func WithTx(ctx context.Context, tx pgcommon.Tx) context.Context {
 	return context.WithValue(ctx, txKey{}, tx)
 }
 
-// TxFromContext retrieves the active pgx.Tx set by WithTx, if any.
-func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
-	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
+// TxFromContext retrieves the active pgcommon.Tx set by WithTx, if any.
+func TxFromContext(ctx context.Context) (pgcommon.Tx, bool) {
+	tx, ok := ctx.Value(txKey{}).(pgcommon.Tx)
 	return tx, ok
 }

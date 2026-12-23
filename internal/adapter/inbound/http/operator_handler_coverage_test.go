@@ -26,7 +26,7 @@ func TestSetFeatureFlags_FullHappyPath_200(t *testing.T) {
 			return &domain.Tenant{ID: id, Slug: "acme", Name: "Acme", RecordVersion: 2}, nil
 		},
 	}
-	svc := service.NewOperatorService(tenants, &mhRoleRepo{}, &mhMemRepo{}, happyCacheStub{}, happyTxRunner{})
+	svc := service.NewOperatorService(tenants, &mhRoleRepo{}, &mhMemRepo{}, happyCacheStub{}, happyTxRunner{}).WithCatalog(&ihOwnerCatalog{})
 	h := &OperatorHandler{svc: svc}
 
 	c, w := buildCtx(http.MethodPatch, "/", `{"feature_flags":{"sso_enabled":true},"record_version":1}`, operatorCtx())
@@ -60,7 +60,7 @@ func TestSetFeatureFlags_RepoError_409(t *testing.T) {
 		},
 		err: domain.NewError(domain.ErrOptimisticLockConflict, "record_version mismatch"),
 	}
-	svc := service.NewOperatorService(tenants, &mhRoleRepo{}, &mhMemRepo{}, happyCacheStub{}, happyTxRunner{})
+	svc := service.NewOperatorService(tenants, &mhRoleRepo{}, &mhMemRepo{}, happyCacheStub{}, happyTxRunner{}).WithCatalog(&ihOwnerCatalog{})
 	h := &OperatorHandler{svc: svc}
 
 	c, w := buildCtx(http.MethodPatch, "/", `{"feature_flags":{"sso_enabled":true},"record_version":99}`, operatorCtx())
@@ -88,10 +88,10 @@ func TestReassignOwner_FullHappyPath_200(t *testing.T) {
 			return tr, nil
 		},
 		listByUserFn: func(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleName: domain.RoleTenantOwner}}, nil
 		},
 	}
-	svc := service.NewOperatorService(tenants, roles, mems, happyCacheStub{}, happyTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, mems, happyCacheStub{}, happyTxRunner{}).WithCatalog(&ihOwnerCatalog{})
 	h := &OperatorHandler{svc: svc}
 
 	body := `{"user_id":"` + newOwnerID.String() + `"}`
@@ -117,7 +117,7 @@ func TestReassignOwner_ServiceError_422(t *testing.T) {
 	mems := &mhMemRepo{findByUserFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.TenantMembership, error) {
 		return &domain.TenantMembership{Status: domain.MembershipSuspended}, nil
 	}}
-	svc := service.NewOperatorService(tenants, &mhRoleRepo{}, mems, happyCacheStub{}, happyTxRunner{})
+	svc := service.NewOperatorService(tenants, &mhRoleRepo{}, mems, happyCacheStub{}, happyTxRunner{}).WithCatalog(&ihOwnerCatalog{})
 	h := &OperatorHandler{svc: svc}
 
 	body := `{"user_id":"` + newOwnerID.String() + `"}`
@@ -148,7 +148,7 @@ func TestReassignOwner_ActiveRoleCodesError_500(t *testing.T) {
 			return nil, domain.NewError(domain.ErrDBUnavailable, "db down")
 		},
 	}
-	svc := service.NewOperatorService(tenants, roles, mems, happyCacheStub{}, happyTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, mems, happyCacheStub{}, happyTxRunner{}).WithCatalog(&ihOwnerCatalog{})
 	h := &OperatorHandler{svc: svc}
 
 	body := `{"user_id":"` + newOwnerID.String() + `"}`

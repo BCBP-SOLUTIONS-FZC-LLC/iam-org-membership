@@ -5,27 +5,20 @@
 // (iam.membership.events vs iam.tenant.events, §7.3).
 package eventbus
 
-import "context"
+import "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 
-// Codec encodes event payloads before they are written to the outbox.
-// Returns the encoded bytes and the schema version ID used (a Glue schema
-// version UUID for GlueCodec, empty string for NoopCodec). Callers echo the
-// version ID into the envelope's schema_version field so the JSON body
-// carries the same registry pointer that is already present in the 18-byte
-// Glue wire-format header.
-type Codec interface {
-	Encode(ctx context.Context, schemaName string, payload []byte) (encoded []byte, schemaVersionID string, err error)
-}
+// Codec is the platform-events codec interface: Encode serialises a
+// plain-JSON payload for the wire (Glue framing at SNS publish time) and
+// returns the schema registry ID; Decode reverses it on the consumer side.
+//
+// Using events.Codec directly (rather than a local redefinition) ensures
+// that every codec implementation — GlueCodec, ValidatingCodec, NoopCodec —
+// satisfies the same contract that platform-events' outbox runner, SQS
+// consumer and SNS publisher accept, with no silent payload-type mismatch.
+type Codec = events.Codec
 
-// NoopCodec returns payloads unchanged. Used in dev/test environments where
-// no Glue registry is configured. The composition root wires this codec
-// for the outbox-enqueue-time validation stage (always — see
-// ValidatingCodec) and, independently, per-topic at SNS-publish time
-// whenever that topic's GLUE_REGISTRY_*_NAME env var is unset.
-type NoopCodec struct{}
-
-// Encode passes payload through untouched. Schema version ID is empty so
-// the envelope's SchemaID option is skipped by the caller.
-func (NoopCodec) Encode(_ context.Context, _ string, payload []byte) ([]byte, string, error) {
-	return payload, "", nil
-}
+// NoopCodec is platform-events' identity codec: Encode returns the payload
+// unchanged, Decode returns the encoded bytes unchanged. Used in dev/test
+// and as the inner codec for ValidatingCodec (schema validation without
+// wire encoding at outbox-enqueue time).
+type NoopCodec = events.NoopCodec

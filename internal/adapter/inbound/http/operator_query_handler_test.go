@@ -240,7 +240,7 @@ func TestOperatorQuery_O10_ActiveMembersWithRoles(t *testing.T) {
 		{Membership: domain.TenantMembership{ID: uuid.New(), UserID: uuid.New(), Status: domain.MembershipSuspended, CreatedAt: now}},
 		{Membership: domain.TenantMembership{ID: uuid.New(), UserID: b, Status: domain.MembershipActive, CreatedAt: now}},
 	}}}
-	roles := &oqhRoles{granted: []domain.TenantRole{{UserID: b, RoleCode: domain.RoleTenantOwner}}}
+	roles := &oqhRoles{granted: []domain.TenantRole{{UserID: b, RoleName: domain.RoleTenantOwner}}}
 	h := oqhRouter(nil, &oqhTenants{tenant: &domain.Tenant{ID: tid}}, mem, roles)
 
 	w := oqhOp(h, "/api/v1/operator/tenants/"+tid.String()+"/members?limit=10")

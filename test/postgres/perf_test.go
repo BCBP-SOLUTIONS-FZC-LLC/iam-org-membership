@@ -38,12 +38,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
 )
 
 // ── shared helpers ──────────────────────────────────────────────────────────
@@ -264,7 +262,7 @@ func BenchmarkP16_BulkP28_100Users(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		for _, u := range targets {
 			_, _, err := fx.Membership.ReconcileRoles(ctxT, tenantID, u,
-				[]domain.TenantRoleCode{domain.RoleTenderAdmin}, ownerID)
+				[]uuid.UUID{pgOwnerRoleID}, ownerID)
 			if err != nil {
 				b.Fatal(err)
 			}

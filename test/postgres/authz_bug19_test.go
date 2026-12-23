@@ -23,8 +23,8 @@ func TestBUG19_I8_DepartmentsNotMultipliedByRoles(t *testing.T) {
 	t.Parallel()
 	appPool, rawPool, _ := setupTestDB(t)
 
-	// Elevated codes a tenant_roles row may hold (chk_tr_no_member bars 'member').
-	elevated := []string{"tenant_admin", "tenant_owner", "tender_admin"}
+	// Elevated role UUIDs for BUG-19 insertion (ADR-0009: role_id uuid).
+	elevated := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
 	levels := []string{"preparator", "reviewer", "approver"}
 
 	cases := []struct {
@@ -48,10 +48,10 @@ func TestBUG19_I8_DepartmentsNotMultipliedByRoles(t *testing.T) {
 				`INSERT INTO tenant_memberships (id, tenant_id, user_id, status) VALUES ($1, $2, $3, 'active')`,
 				memID, tenantID, userID)
 			require.NoError(t, err)
-			for _, rc := range elevated[:tc.roles] {
+			for _, roleID := range elevated[:tc.roles] {
 				_, err = rawPool.Exec(ctx,
-					`INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by) VALUES ($1, $2, $3, $4, $2)`,
-					tenantID, userID, memID, rc)
+					`INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by) VALUES ($1, $2, $3, $4, $2)`,
+					tenantID, userID, memID, roleID)
 				require.NoError(t, err)
 			}
 			wantLevel := map[uuid.UUID]domain.DeptRole{}
@@ -89,14 +89,9 @@ func TestBUG19_I8_DepartmentsNotMultipliedByRoles(t *testing.T) {
 			}
 			assert.True(t, sort.StringsAreSorted(ids), "departments ordered by department_id: %v", ids)
 
-			// Roles: still deduplicated (array_agg DISTINCT). Order is the
-			// tenant_role enum order, so compare as a set.
-			require.Len(t, proj.Roles, tc.roles)
-			got := make([]string, len(proj.Roles))
-			for i, r := range proj.Roles {
-				got[i] = string(r)
-			}
-			assert.ElementsMatch(t, elevated[:tc.roles], got)
+			// RoleIDs: still deduplicated (array_agg DISTINCT). Compare as a set.
+			require.Len(t, proj.RoleIDs, tc.roles)
+			assert.ElementsMatch(t, elevated[:tc.roles], proj.RoleIDs)
 		})
 	}
 }

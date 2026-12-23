@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // TenantDepartmentRepository operates on tenant_departments (RLS-scoped).
@@ -24,7 +23,7 @@ func NewTenantDepartmentRepository(pool *pgcommon.Pool) *TenantDepartmentReposit
 
 const tenantDeptSelectColumns = `tenant_id, department_id, is_active, record_version, created_at, updated_at`
 
-func scanTenantDept(row pgx.Row) (*domain.TenantDepartment, error) {
+func scanTenantDept(row pgcommon.Row) (*domain.TenantDepartment, error) {
 	var td domain.TenantDepartment
 	if err := row.Scan(&td.TenantID, &td.DepartmentID, &td.IsActive, &td.RecordVersion, &td.CreatedAt, &td.UpdatedAt); err != nil {
 		return nil, err
@@ -43,7 +42,7 @@ func (r *TenantDepartmentRepository) ListActive(ctx context.Context, tenantID uu
 func (r *TenantDepartmentRepository) listWhere(ctx context.Context, tenantID uuid.UUID, extra string) ([]domain.TenantDepartment, error) {
 	sql := `SELECT ` + tenantDeptSelectColumns + ` FROM tenant_departments WHERE tenant_id = $1` + extra + ` ORDER BY department_id`
 	var out []domain.TenantDepartment
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, sql, tenantID)
 		if err != nil {
 			return err
@@ -63,11 +62,11 @@ func (r *TenantDepartmentRepository) listWhere(ctx context.Context, tenantID uui
 
 func (r *TenantDepartmentRepository) Find(ctx context.Context, tenantID, departmentID uuid.UUID) (*domain.TenantDepartment, error) {
 	var out *domain.TenantDepartment
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `SELECT `+tenantDeptSelectColumns+` FROM tenant_departments WHERE tenant_id = $1 AND department_id = $2`, tenantID, departmentID)
 		td, err := scanTenantDept(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrDepartmentNotFound, "department not found for tenant")
 			}
 			return err
@@ -84,7 +83,7 @@ func (r *TenantDepartmentRepository) Find(ctx context.Context, tenantID, departm
 // to bring an inactive row back.
 func (r *TenantDepartmentRepository) Activate(ctx context.Context, tenantID, departmentID uuid.UUID) (*domain.TenantDepartment, error) {
 	var out *domain.TenantDepartment
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			INSERT INTO tenant_departments (tenant_id, department_id, is_active)
 			VALUES ($1, $2, true)
@@ -93,7 +92,7 @@ func (r *TenantDepartmentRepository) Activate(ctx context.Context, tenantID, dep
 			tenantID, departmentID)
 		td, err := scanTenantDept(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrDepartmentAlreadyActivated,
 					"department is already activated for this tenant")
 			}
@@ -108,7 +107,7 @@ func (r *TenantDepartmentRepository) Activate(ctx context.Context, tenantID, dep
 // SetActive flips is_active with optimistic locking (P-25).
 func (r *TenantDepartmentRepository) SetActive(ctx context.Context, tenantID, departmentID uuid.UUID, isActive bool, expectedVersion int64) (*domain.TenantDepartment, error) {
 	var out *domain.TenantDepartment
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			UPDATE tenant_departments SET is_active = $3
 			WHERE tenant_id = $1 AND department_id = $2 AND record_version = $4
@@ -116,11 +115,11 @@ func (r *TenantDepartmentRepository) SetActive(ctx context.Context, tenantID, de
 			tenantID, departmentID, isActive, expectedVersion)
 		td, err := scanTenantDept(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				var currentVersion int64
 				probe := tx.QueryRow(ctx, `SELECT record_version FROM tenant_departments WHERE tenant_id = $1 AND department_id = $2`, tenantID, departmentID)
 				if perr := probe.Scan(&currentVersion); perr != nil {
-					if errors.Is(perr, pgx.ErrNoRows) {
+					if errors.Is(perr, pgcommon.ErrNoRows) {
 						return domain.NewError(domain.ErrDepartmentNotFound, "department not found for tenant")
 					}
 					return perr

@@ -64,7 +64,16 @@ func (h *TenantRosterHandler) ListMembers(c *gin.Context) {
 	} else if ok {
 		cursor = &cur
 	}
-	filter := domain.TenantMemberFilter{TenantRole: domain.TenantRoleCode(c.Query("tenant_role"))}
+	filter := domain.TenantMemberFilter{}
+	if roleIDStr := c.Query("role_id"); roleIDStr != "" {
+		id, perr := uuid.Parse(roleIDStr)
+		if perr != nil {
+			HandleError(c, domain.NewError(domain.ErrValidation, "role_id is not a valid UUID").
+				WithDetails(map[string]any{"code": "invalid_uuid"}))
+			return
+		}
+		filter.RoleID = &id
+	}
 	if raw := c.Query("department_id"); raw != "" {
 		id, perr := uuid.Parse(raw)
 		if perr != nil {

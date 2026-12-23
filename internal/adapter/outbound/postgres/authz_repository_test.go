@@ -103,8 +103,9 @@ func TestAuthZRepo_FindMembershipProjection_InvalidFeatureFlagsJSONReturnsError(
 func TestAuthZRepo_FindMembershipProjection_HappyPathFullProjection(t *testing.T) {
 	tenantID, userID := uuid.New(), uuid.New()
 	deptID := uuid.New()
+	tenantAdminRoleID := uuid.New()
 
-	rolesJSON := []byte(`["tenant_admin"]`)
+	rolesJSON := []byte(`["` + tenantAdminRoleID.String() + `"]`)
 	deptsJSON := []byte(fmt.Sprintf(`[{"department_id":%q,"role_level":"reviewer"}]`, deptID))
 
 	tx := &fakeTx{
@@ -124,8 +125,8 @@ func TestAuthZRepo_FindMembershipProjection_HappyPathFullProjection(t *testing.T
 	assert.True(t, got.LocalAccountsEnabled)
 	assert.Equal(t, domain.ResidencyModeStandard, got.ResidencyMode, "CD-37: residency_mode must be projected")
 	assert.Equal(t, true, got.TenantFeatureFlags["beta"])
-	require.Len(t, got.Roles, 1)
-	assert.Equal(t, domain.TenantRoleCode("tenant_admin"), got.Roles[0])
+	require.Len(t, got.RoleIDs, 1)
+	assert.Equal(t, tenantAdminRoleID, got.RoleIDs[0])
 	require.Len(t, got.Departments, 1)
 	assert.Equal(t, deptID, got.Departments[0].DepartmentID)
 	assert.Equal(t, domain.DeptRole("reviewer"), got.Departments[0].RoleLevel)
@@ -144,12 +145,13 @@ func TestAuthZRepo_FindMembershipProjection_NoFeatureFlagsDefaultsToEmptyMap(t *
 	require.NotNil(t, got)
 	assert.Empty(t, got.TenantFeatureFlags)
 	assert.Empty(t, got.Departments, "no dept rows -> empty (non-nil) slice")
-	assert.Empty(t, got.Roles, "no role rows -> empty (non-nil) slice")
+	assert.Empty(t, got.RoleIDs, "no role rows -> empty (non-nil) slice")
 }
 
 func TestAuthZRepo_FindMembershipProjection_MultipleRolesAndDepts(t *testing.T) {
 	dept1, dept2 := uuid.New(), uuid.New()
-	rolesJSON := []byte(`["tender_admin","tenant_owner"]`)
+	role1, role2 := uuid.New(), uuid.New()
+	rolesJSON := []byte(`["` + role1.String() + `","` + role2.String() + `"]`)
 	deptsJSON := []byte(fmt.Sprintf(
 		`[{"department_id":%q,"role_level":"preparator"},{"department_id":%q,"role_level":"approver"}]`,
 		dept1, dept2,
@@ -163,7 +165,7 @@ func TestAuthZRepo_FindMembershipProjection_MultipleRolesAndDepts(t *testing.T) 
 	got, err := NewAuthZRepository(nil).
 		FindMembershipProjection(injectTx(context.Background(), tx), uuid.New(), uuid.New())
 	require.NoError(t, err)
-	require.Len(t, got.Roles, 2)
+	require.Len(t, got.RoleIDs, 2)
 	require.Len(t, got.Departments, 2)
 	assert.Equal(t, domain.DeptRole("preparator"), got.Departments[0].RoleLevel)
 	assert.Equal(t, domain.DeptRole("approver"), got.Departments[1].RoleLevel)

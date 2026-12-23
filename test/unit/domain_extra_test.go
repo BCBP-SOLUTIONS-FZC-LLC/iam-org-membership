@@ -14,32 +14,34 @@ import (
 )
 
 // ═════════════════════════════════════════════════════════════════════════
-// TenantRoleCode.IsElevated
+// TenantRoleCode constants (ADR-0009: TenantRoleCode = string alias)
 // ═════════════════════════════════════════════════════════════════════════
 
 // Test Case ID:      P11-DOMAIN-001
-// Feature:           TR-7 · IsElevated returns true for all elevated codes
+// Feature:           TR-7 · elevated role name constants have expected values
 // Priority: P1 · Severity: Blocker · Automation Status: Automated
-func TestDomain_IsElevatedForElevatedRoles(t *testing.T) {
-	assert.True(t, domain.RoleTenantOwner.IsElevated())
-	assert.True(t, domain.RoleTenantAdmin.IsElevated())
-	assert.True(t, domain.RoleTenderAdmin.IsElevated())
+func TestDomain_ElevatedRoleConstants(t *testing.T) {
+	assert.Equal(t, "tenant_owner", domain.RoleTenantOwner)
+	assert.Equal(t, "tenant_admin", domain.RoleTenantAdmin)
+	assert.Equal(t, "tender_admin", domain.RoleTenderAdmin)
 }
 
 // Test Case ID:      P11-DOMAIN-002
-// Feature:           TR-7 · 'member' is NOT elevated (never persistable)
+// Feature:           TR-7 · 'member' constant has expected value (derived, never persistable)
 // Priority: P1 · Severity: Blocker · Automation Status: Automated
-func TestDomain_IsElevatedFalseForMember(t *testing.T) {
-	assert.False(t, domain.RoleMember.IsElevated(),
+func TestDomain_MemberRoleConstant(t *testing.T) {
+	assert.Equal(t, "member", domain.RoleMember,
 		"TR-7: 'member' is derived at read time; must not be persistable")
 }
 
 // Test Case ID:      P11-DOMAIN-003
-// Feature:           Unknown role codes → not elevated (defensive)
+// Feature:           TenantRoleCode is a string alias (ADR-0009)
 // Priority: P2 · Severity: Minor · Automation Status: Automated
-func TestDomain_IsElevatedFalseForUnknown(t *testing.T) {
-	assert.False(t, domain.TenantRoleCode("wizard").IsElevated())
-	assert.False(t, domain.TenantRoleCode("").IsElevated())
+func TestDomain_TenantRoleCodeIsStringAlias(t *testing.T) {
+	var code domain.TenantRoleCode = "wizard"
+	assert.Equal(t, "wizard", code)
+	var empty domain.TenantRoleCode = ""
+	assert.Equal(t, "", empty)
 }
 
 // ═════════════════════════════════════════════════════════════════════════

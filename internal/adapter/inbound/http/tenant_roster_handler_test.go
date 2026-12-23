@@ -104,13 +104,20 @@ func decodeRoster(t *testing.T, w *httptest.ResponseRecorder) rosterBody {
 	return b
 }
 
+// Well-known role UUIDs for roster tests (ADR-0009).
+var (
+	rosterOwnerRoleID  = uuid.MustParse("33330001-0000-0000-0000-000000000001")
+	rosterAdminRoleID  = uuid.MustParse("33330001-0000-0000-0000-000000000002")
+	rosterTenderRoleID = uuid.MustParse("33330001-0000-0000-0000-000000000003")
+)
+
 func rosterFixture() (*rosterFake, uuid.UUID) {
 	dept := rosterUUID(0xd1)
 	return &rosterFake{members: []domain.RosterMember{
-		{UserID: rosterUUID(1), Roles: []domain.TenantRoleCode{domain.RoleTenantOwner}, DepartmentIDs: []uuid.UUID{dept}},
-		{UserID: rosterUUID(2), Roles: []domain.TenantRoleCode{domain.RoleTenantAdmin, domain.RoleTenderAdmin}},
-		{UserID: rosterUUID(3), Roles: []domain.TenantRoleCode{}, DepartmentIDs: []uuid.UUID{dept}},
-		{UserID: rosterUUID(4), Roles: []domain.TenantRoleCode{domain.RoleTenderAdmin}},
+		{UserID: rosterUUID(1), Roles: []uuid.UUID{rosterOwnerRoleID}, DepartmentIDs: []uuid.UUID{dept}},
+		{UserID: rosterUUID(2), Roles: []uuid.UUID{rosterAdminRoleID, rosterTenderRoleID}},
+		{UserID: rosterUUID(3), Roles: []uuid.UUID{}, DepartmentIDs: []uuid.UUID{dept}},
+		{UserID: rosterUUID(4), Roles: []uuid.UUID{rosterTenderRoleID}},
 	}}, dept
 }
 
@@ -119,13 +126,13 @@ func TestTenantRoster_FilterByRole(t *testing.T) {
 	h := rosterRouter(fk, &rosterTenants{}, nil)
 	tid := uuid.New()
 
-	b := decodeRoster(t, rosterSystem(h, tid, "?tenant_role=tender_admin&status=active"))
+	b := decodeRoster(t, rosterSystem(h, tid, "?role_id="+rosterTenderRoleID.String()+"&status=active"))
 	require.Len(t, b.Items, 2)
 	assert.Equal(t, rosterUUID(2), b.Items[0].UserID)
 	assert.Equal(t, rosterUUID(4), b.Items[1].UserID)
 	assert.Empty(t, b.NextCursor)
 
-	b = decodeRoster(t, rosterSystem(h, tid, "?tenant_role=tenant_owner"))
+	b = decodeRoster(t, rosterSystem(h, tid, "?role_id="+rosterOwnerRoleID.String()))
 	require.Len(t, b.Items, 1)
 	assert.Equal(t, rosterUUID(1), b.Items[0].UserID)
 }
@@ -171,9 +178,8 @@ func TestTenantRoster_BadRequests(t *testing.T) {
 	h := rosterRouter(fk, &rosterTenants{}, nil)
 	tid := uuid.New()
 	cases := map[string]string{
-		"both filters":    "?tenant_role=tenant_admin&department_id=" + dept.String(),
-		"member role":     "?tenant_role=member",
-		"unknown role":    "?tenant_role=root",
+		"both filters":    "?role_id=" + rosterTenderRoleID.String() + "&department_id=" + dept.String(),
+		"bad role id":     "?role_id=not-a-uuid",
 		"bad department":  "?department_id=nope",
 		"inactive status": "?status=suspended",
 		"bad limit":       "?limit=0",
@@ -188,7 +194,7 @@ func TestTenantRoster_BadRequests(t *testing.T) {
 			assert.Contains(t, w.Header().Get("Content-Type"), "json")
 		})
 	}
-	w := rosterSystem(h, tid, "?tenant_role=tenant_admin&department_id="+dept.String())
+	w := rosterSystem(h, tid, "?role_id=33330001-0000-0000-0000-000000000002&department_id="+dept.String())
 	assert.Contains(t, w.Body.String(), "conflicting_member_filters")
 }
 
@@ -208,8 +214,8 @@ func TestTenantRoster_CachedAndEvicted(t *testing.T) {
 	h := rosterRouter(fk, &rosterTenants{}, cache)
 	tid := uuid.New()
 
-	decodeRoster(t, rosterSystem(h, tid, "?tenant_role=tenant_owner"))
-	decodeRoster(t, rosterSystem(h, tid, "?tenant_role=tender_admin"))
+	decodeRoster(t, rosterSystem(h, tid, "?role_id=33330001-0000-0000-0000-000000000001"))
+	decodeRoster(t, rosterSystem(h, tid, "?role_id=33330001-0000-0000-0000-000000000003"))
 	assert.Equal(t, 1, fk.calls, "second call, even with another filter, is served from om:roster")
 	require.Contains(t, cache.data, "om:roster:"+tid.String())
 

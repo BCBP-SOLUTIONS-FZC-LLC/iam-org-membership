@@ -106,20 +106,22 @@ func (r *ocTenantRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.
 	return nil, nil
 }
 
-func (r *ocTenantRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *ocTenantRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ocTenantRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (r *ocTenantRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *ocTenantRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
+}
+func (r *ocTenantRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (r *ocTenantRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if r.grantFn != nil {
 		return r.grantFn(ctx, tr)
 	}
-	return &domain.TenantRole{ID: uuid.New(), TenantID: tr.TenantID, UserID: tr.UserID, RoleCode: tr.RoleCode}, nil
+	return &domain.TenantRole{ID: uuid.New(), TenantID: tr.TenantID, UserID: tr.UserID, RoleID: tr.RoleID}, nil
 }
-func (r *ocTenantRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *ocTenantRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *ocTenantRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -246,23 +248,23 @@ func TestOperatorService_ReassignOwner_HappyPath_GrantsRoleAndEvictsCache(t *tes
 		},
 	}
 	grantedRole := &domain.TenantRole{
-		ID: uuid.New(), TenantID: tenantID, UserID: newOwnerID, RoleCode: domain.RoleTenantOwner,
+		ID: uuid.New(), TenantID: tenantID, UserID: newOwnerID, RoleName: domain.RoleTenantOwner,
 	}
 	roles := &ocTenantRoleRepo{
 		grantFn: func(_ context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
-			assert.Equal(t, domain.RoleTenantOwner, tr.RoleCode)
+			assert.Equal(t, domain.RoleTenantOwner, tr.RoleName)
 			assert.Equal(t, newOwnerID, tr.UserID)
 			return grantedRole, nil
 		},
 	}
 	cache := &ocCache{}
 
-	svc := service.NewOperatorService(tenants, roles, members, cache, &passthroughTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, members, cache, &passthroughTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 
 	got, err := svc.ReassignOwner(context.Background(), tenantID, newOwnerID, actorID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, domain.RoleTenantOwner, got.RoleCode)
+	assert.Equal(t, domain.RoleTenantOwner, got.RoleName)
 
 	// Cache eviction: om:tenant and om:memberships for the new owner.
 	tenantKey := "om:tenant:" + tenantID.String()
@@ -284,7 +286,7 @@ func TestOperatorService_ReassignOwner_GrantError_PropagatesFromTx(t *testing.T)
 		},
 	}
 
-	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	_, err := svc.ReassignOwner(context.Background(), uuid.New(), uuid.New(), uuid.New())
 
 	require.Error(t, err)
@@ -304,7 +306,7 @@ func TestOperatorService_ReassignOwner_ClearOwnerlessSinceError_Propagates(t *te
 	members := &ocMembershipRepo{}
 	roles := &ocTenantRoleRepo{}
 
-	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, members, nil, &passthroughTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	_, err := svc.ReassignOwner(context.Background(), uuid.New(), uuid.New(), uuid.New())
 
 	require.Error(t, err)
@@ -339,8 +341,8 @@ func TestOperatorService_ActiveRoleCodes_WithRoles_ReturnsCodes(t *testing.T) {
 	roles := &ocTenantRoleRepo{
 		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 			return []domain.TenantRole{
-				{RoleCode: domain.RoleTenantOwner},
-				{RoleCode: domain.RoleTenantAdmin},
+				{RoleName: domain.RoleTenantOwner},
+				{RoleName: domain.RoleTenantAdmin},
 			}, nil
 		},
 	}
@@ -349,6 +351,87 @@ func TestOperatorService_ActiveRoleCodes_WithRoles_ReturnsCodes(t *testing.T) {
 	codes, err := svc.ActiveRoleCodes(context.Background(), tenantID, userID)
 	require.NoError(t, err)
 	assert.Equal(t, []domain.TenantRoleCode{domain.RoleTenantOwner, domain.RoleTenantAdmin}, codes)
+}
+
+// ocFullCatalog is a RoleCatalogReader that returns a full role list so the
+// catalog lookup path in ActiveRoleCodes (ADR-0009) is exercised.
+type ocFullCatalog struct {
+	roles []domain.CatalogRole
+}
+
+func (c *ocFullCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return c.roles, nil
+}
+func (c *ocFullCatalog) RoleByID(_ context.Context, _, id uuid.UUID) (*domain.CatalogRole, error) {
+	for _, r := range c.roles {
+		if r.ID == id {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+func (c *ocFullCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
+	for _, r := range c.roles {
+		if r.Name == name {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*ocFullCatalog)(nil)
+
+var (
+	ocOwnerRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000001")
+	ocTenderRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000003")
+)
+
+// TestOperatorService_ActiveRoleCodes_CatalogResolvesNames covers the ADR-0009
+// catalog lookup path: RoleName is "" from DB, catalog maps RoleID → name.
+func TestOperatorService_ActiveRoleCodes_CatalogResolvesNames(t *testing.T) {
+	tenantID := uuid.New()
+	userID := uuid.New()
+
+	catalog := &ocFullCatalog{roles: []domain.CatalogRole{
+		{ID: ocOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true},
+		{ID: ocTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true},
+	}}
+	roles := &ocTenantRoleRepo{
+		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
+			// ADR-0009: RoleName is "" from DB; RoleID is the catalog UUID.
+			return []domain.TenantRole{
+				{RoleID: ocOwnerRoleID, RoleName: ""},
+				{RoleID: ocTenderRoleID, RoleName: ""},
+			}, nil
+		},
+	}
+	svc := service.NewOperatorService(nil, roles, nil, nil, nil).WithCatalog(catalog)
+
+	codes, err := svc.ActiveRoleCodes(context.Background(), tenantID, userID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []domain.TenantRoleCode{domain.RoleTenantOwner, domain.RoleTenderAdmin}, codes)
+}
+
+// TestOperatorService_ActiveRoleCodes_CatalogError_FallsBackToRoleName covers
+// the catalog-error fallback: Roles() fails → nameByID empty → use r.RoleName.
+func TestOperatorService_ActiveRoleCodes_CatalogError_FallsBackToRoleName(t *testing.T) {
+	tenantID := uuid.New()
+	userID := uuid.New()
+
+	// Catalog that always errors — nameByID stays empty; falls back to RoleName.
+	catalog := &unitOwnerCatalog{} // Roles() returns error
+	roles := &ocTenantRoleRepo{
+		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
+			return []domain.TenantRole{
+				{RoleID: ocOwnerRoleID, RoleName: domain.RoleTenantOwner},
+			}, nil
+		},
+	}
+	svc := service.NewOperatorService(nil, roles, nil, nil, nil).WithCatalog(catalog)
+
+	codes, err := svc.ActiveRoleCodes(context.Background(), tenantID, userID)
+	require.NoError(t, err)
+	assert.Equal(t, []domain.TenantRoleCode{domain.RoleTenantOwner}, codes)
 }
 
 // suppress unused time import

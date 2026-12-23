@@ -578,12 +578,14 @@ func (r *svcgapGmRoleRepo) ListByUser(ctx context.Context, tid, uid uuid.UUID) (
 func (r *svcgapGmRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *svcgapGmRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *svcgapGmRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *svcgapGmRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (r *svcgapGmRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *svcgapGmRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
+}
+func (r *svcgapGmRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (r *svcgapGmRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if r.grantFn != nil {
@@ -591,7 +593,7 @@ func (r *svcgapGmRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*d
 	}
 	return tr, nil
 }
-func (r *svcgapGmRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *svcgapGmRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (r *svcgapGmRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -613,12 +615,12 @@ func svcgapBuildGMSvc(
 
 // svcgapGroupResolution returns a GroupResolution that maps one group to one
 // dept and one role at the supplied level, used to drive full AssignFromGroups paths.
-func svcgapGroupResolution(groupName string, deptID uuid.UUID, level domain.DeptRole, tenantRole domain.TenantRoleCode) *port.GroupResolution {
+func svcgapGroupResolution(groupName string, deptID uuid.UUID, level domain.DeptRole, tenantRoleName domain.TenantRoleCode) *port.GroupResolution {
 	return &port.GroupResolution{
 		DeptMappings:     []port.ResolvedDeptMapping{{KeycloakGroupName: groupName, DepartmentID: deptID}},
 		DeptRoleMappings: []port.ResolvedDeptRoleMapping{{KeycloakGroupName: groupName, RoleCode: level}},
 		TenantRoleMappings: []port.ResolvedTenantRoleMapping{
-			{KeycloakGroupName: groupName, RoleCode: tenantRole},
+			{KeycloakGroupName: groupName, RoleID: uuid.New(), RoleName: tenantRoleName},
 		},
 	}
 }
@@ -664,7 +666,7 @@ func TestGroupMapping_AssignFromGroups_TrGroupNotInGroupSet(t *testing.T) {
 			return &port.GroupResolution{
 				// GTRM entry for "group-other" but the user is only in "group-present".
 				TenantRoleMappings: []port.ResolvedTenantRoleMapping{
-					{KeycloakGroupName: "group-other", RoleCode: domain.RoleTenantAdmin},
+					{KeycloakGroupName: "group-other", RoleID: uuid.New(), RoleName: domain.RoleTenantAdmin},
 				},
 			}, nil
 		},
@@ -687,7 +689,7 @@ func TestGroupMapping_AssignFromGroups_TrRoleIsMember(t *testing.T) {
 		resolveFn: func(_ context.Context, _ uuid.UUID, _ []string) (*port.GroupResolution, error) {
 			return &port.GroupResolution{
 				TenantRoleMappings: []port.ResolvedTenantRoleMapping{
-					{KeycloakGroupName: "group-x", RoleCode: domain.RoleMember},
+					{KeycloakGroupName: "group-x", RoleID: uuid.Nil, RoleName: domain.RoleMember},
 				},
 			}, nil
 		},
@@ -769,7 +771,7 @@ func TestGroupMapping_AssignFromGroups_TenantRoleGranted(t *testing.T) {
 		resolveFn: func(_ context.Context, _ uuid.UUID, _ []string) (*port.GroupResolution, error) {
 			return &port.GroupResolution{
 				TenantRoleMappings: []port.ResolvedTenantRoleMapping{
-					{KeycloakGroupName: "grp", RoleCode: domain.RoleTenderAdmin},
+					{KeycloakGroupName: "grp", RoleID: uuid.New(), RoleName: domain.RoleTenderAdmin},
 				},
 			}, nil
 		},
@@ -786,7 +788,7 @@ func TestGroupMapping_AssignFromGroups_TenantRoleGranted(t *testing.T) {
 
 	res, err := svc.AssignFromGroups(context.Background(), tenantID, userID, []string{"grp"})
 	require.NoError(t, err)
-	assert.Contains(t, res.GrantedTenantRoles, domain.RoleTenderAdmin)
+	assert.Len(t, res.GrantedTenantRoles, 1) // GrantedTenantRoles is []uuid.UUID (ADR-0009)
 	// Must have emitted a TenantRoleGranted event.
 	require.Len(t, pub.events, 1)
 	assert.Equal(t, domain.EventTenantRoleGranted, pub.events[0].Type)
@@ -935,14 +937,15 @@ func TestMembership_RemoveUser_CountActiveOwnersError(t *testing.T) {
 	}
 	roles := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) {
 			return 0, caoErr
 		},
 	}
 	tenants := &svcgapRuTenantRepo{lockErr: nil} // LockByID succeeds
-	svc := service.NewMembershipService(mem, roles, &ssDeptMemRepoDM{}, tenants, nil, nil, nil, nil, &passthroughTxRunner{}, nil)
+	svc := service.NewMembershipService(mem, roles, &ssDeptMemRepoDM{}, tenants, nil, nil, nil, nil, &passthroughTxRunner{}, nil).
+		WithCatalog(&unitOwnerCatalog{})
 
 	err := svc.RemoveUser(context.Background(), tenantID, userID, actorID)
 	assert.ErrorIs(t, err, caoErr)
@@ -1024,7 +1027,7 @@ func TestMembership_ValidateAndEmitAssigneeOverride_PubNil(t *testing.T) {
 	tenantID, tenderID, newUserID, deptID, actorID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 
 	// actor holds tender_admin
-	actorRoles := []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}
+	actorRoles := []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}
 	// assignee is active + holds dept at required level
 	assigneeMem := &domain.MembershipListItem{
 		Membership: domain.TenantMembership{Status: domain.MembershipActive},
@@ -1296,7 +1299,7 @@ func svcgapBuildTrialSvc(
 		tenants, memberships, roles, nil, labels, tenantDepts,
 		dept, plan,
 		&passthroughTxRunner{}, nil, nil,
-	)
+	).WithCatalog(&unitOwnerCatalog{})
 }
 
 // TestProvisioningService_TrialSignup_IdempotentReplay covers the wasCreated=false
@@ -1542,7 +1545,7 @@ func TestProvisioningService_DeleteMember_WasOwnerCountOwnersRemaining(t *testin
 	}
 	roles := &ssRoleRepoDM{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			return nil, nil
@@ -1552,7 +1555,7 @@ func TestProvisioningService_DeleteMember_WasOwnerCountOwnersRemaining(t *testin
 	rolesWithCount := &struct{ ssRoleRepoDM }{}
 	rolesWithCount.ssRoleRepoDM = ssRoleRepoDM{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			return nil, nil
@@ -1567,7 +1570,7 @@ func TestProvisioningService_DeleteMember_WasOwnerCountOwnersRemaining(t *testin
 	cr := &countRepo{count: 1}
 	cr.ssRoleRepoDM = ssRoleRepoDM{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			return nil, nil
@@ -1577,7 +1580,7 @@ func TestProvisioningService_DeleteMember_WasOwnerCountOwnersRemaining(t *testin
 	fullRoles := &svcgapOwnerCountFakeRoleRepo{ownerCount: 1}
 	fullRoles.ssRoleRepoDM = ssRoleRepoDM{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 			return nil, nil
@@ -1596,11 +1599,11 @@ type svcgapOwnerCountFakeRoleRepo struct {
 	ownerCount int
 }
 
-func (r *svcgapOwnerCountFakeRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) {
+func (r *svcgapOwnerCountFakeRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
 	return r.ownerCount, nil
 }
-func (r *svcgapOwnerCountFakeRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *svcgapOwnerCountFakeRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return r.ownerCount, nil
 }
 
 var _ port.TenantRoleRepository = (*svcgapOwnerCountFakeRoleRepo)(nil)
@@ -1635,7 +1638,7 @@ func TestProvisioningService_DeleteMember_WasOwnerNoRemaining_MarkOwnerless_NotF
 		ownerCount: 0, // no remaining owners → triggers ownerless path
 		ssRoleRepoDM: ssRoleRepoDM{
 			listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-				return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+				return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 			},
 			softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 				return nil, nil
@@ -1671,7 +1674,7 @@ func TestProvisioningService_DeleteMember_WasOwnerNoRemaining_MarkOwnerless_Flip
 		ownerCount: 0,
 		ssRoleRepoDM: ssRoleRepoDM{
 			listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-				return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+				return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 			},
 			softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 				return nil, nil

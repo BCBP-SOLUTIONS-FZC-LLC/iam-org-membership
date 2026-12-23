@@ -131,8 +131,8 @@ func TestTM13_ConcurrentLastOwnerRemoval(t *testing.T) {
 			VALUES ($1, $2, $3, 'active')`, memID, tenantA, userID)
 		require.NoError(t, err, "seed membership %d", i)
 		_, err = rawPool.Exec(ctx, `
-			INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-			VALUES ($1, $2, $3, 'tenant_owner', $2)`, tenantA, userID, memID)
+			INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+			VALUES ($1, $2, $3, $4, $2)`, tenantA, userID, memID, pgOwnerRoleID)
 		require.NoError(t, err, "seed owner grant %d", i)
 	}
 
@@ -152,8 +152,8 @@ func TestTM13_ConcurrentLastOwnerRemoval(t *testing.T) {
 				var ownerCount int
 				if err := tx.QueryRow(ctx, `
 					SELECT count(*) FROM tenant_roles
-					WHERE tenant_id = $1 AND role_code = 'tenant_owner' AND deleted_at IS NULL
-					FOR UPDATE`, tenantA).Scan(&ownerCount); err != nil {
+					WHERE tenant_id = $1 AND role_id = $2 AND deleted_at IS NULL
+					FOR UPDATE`, tenantA, pgOwnerRoleID).Scan(&ownerCount); err != nil {
 					return err
 				}
 				if ownerCount <= 1 {
@@ -163,8 +163,8 @@ func TestTM13_ConcurrentLastOwnerRemoval(t *testing.T) {
 				}
 				_, err := tx.Exec(ctx, `
 					UPDATE tenant_roles SET deleted_at = now()
-					WHERE tenant_id = $1 AND user_id = $2 AND role_code = 'tenant_owner' AND deleted_at IS NULL`,
-					tenantA, userID)
+					WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3 AND deleted_at IS NULL`,
+					tenantA, userID, pgOwnerRoleID)
 				if err != nil {
 					return err
 				}
@@ -179,7 +179,7 @@ func TestTM13_ConcurrentLastOwnerRemoval(t *testing.T) {
 	var remaining int
 	require.NoError(t, rawPool.QueryRow(ctx, `
 		SELECT count(*) FROM tenant_roles
-		WHERE tenant_id = $1 AND role_code = 'tenant_owner' AND deleted_at IS NULL`, tenantA).Scan(&remaining))
+		WHERE tenant_id = $1 AND role_id = $2 AND deleted_at IS NULL`, tenantA, pgOwnerRoleID).Scan(&remaining))
 	assert.GreaterOrEqual(t, remaining, 1, "TM-13: at least one active tenant_owner must survive")
 
 	// Correctness: no more than one of the two racers should have removed

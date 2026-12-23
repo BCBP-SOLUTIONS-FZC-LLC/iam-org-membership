@@ -44,6 +44,12 @@ var (
 	DeptFinID = uuid.MustParse("de010004-0000-0000-0000-000000000004")
 	DeptLegID = uuid.MustParse("de010005-0000-0000-0000-000000000005")
 	DeptOpsID = uuid.MustParse("de010006-0000-0000-0000-000000000006") // non-system, is_active=true
+
+	// Fixed Catalog role IDs — mirrors pgTestRoleCatalog UUIDs (ADR-0009).
+	ScenarioOwnerRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000001")
+	ScenarioAdminRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000002")
+	ScenarioTenderRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000003")
+	ScenarioMemberRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000004")
 )
 
 // ── Go-level fakes for all external service clients ───────────────────────────
@@ -70,6 +76,15 @@ func (c *scenarioCatalogClient) Plans(_ context.Context) ([]port.CatalogPlan, er
 			CustomBranding: "logo", FeatureSet: map[string]any{"advanced_reporting": true}, RecordVersion: 1},
 		{Code: "enterprise", DisplayName: "Enterprise", TrialDurationDays: 30, SSOEnabled: true,
 			CustomBranding: "logo", FeatureSet: map[string]any{"advanced_reporting": true, "custom_roles": true}, RecordVersion: 1},
+	}, nil
+}
+
+func (c *scenarioCatalogClient) Roles(_ context.Context, _ uuid.UUID) ([]port.CatalogRole, error) {
+	return []port.CatalogRole{
+		{ID: ScenarioOwnerRoleID, Name: "tenant_owner", DisplayName: "Owner", IsActive: true, RequiresMFA: true},
+		{ID: ScenarioAdminRoleID, Name: "tenant_admin", DisplayName: "Admin", IsActive: true},
+		{ID: ScenarioTenderRoleID, Name: "tender_admin", DisplayName: "Tender Admin", IsActive: true},
+		{ID: ScenarioMemberRoleID, Name: "member", DisplayName: "Member", IsActive: true},
 	}, nil
 }
 
@@ -338,18 +353,18 @@ func newAPITestEnv(t *testing.T) *apiTestEnv {
 		invitationExpiryDays = 7
 	)
 
-	authzSvc := service.NewAuthZService(pgadapter.NewAuthZRepository(appPool), catalogSvc, catalogSvc, nil)
+	authzSvc := service.NewAuthZService(pgadapter.NewAuthZRepository(appPool), catalogSvc, catalogSvc, nil).WithRoles(catalogSvc)
 	provisioningSvc := service.NewProvisioningService(
 		tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo,
 		deptRoleLabelRepo, tenantDeptRepo, catalogSvc, catalogSvc,
 		txRunner, nil, rpClient,
-	)
+	).WithCatalog(catalogSvc)
 	tenantSvc := service.NewTenantService(tenantRepo, nil, rpClient)
 	deptSvc := service.NewDepartmentService(catalogSvc, tenantDeptRepo, nil)
 	membershipSvc := service.NewMembershipService(
 		membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo,
 		invitationRepo, nil, rpClient, wfClient, txRunner, nil,
-	)
+	).WithCatalog(catalogSvc)
 	deptMemSvc := service.NewDeptMembershipService(
 		deptMemRepo, membershipRepo, tenantDeptRepo, catalogSvc,
 		delClient, wfClient, nil, txRunner,
@@ -358,10 +373,10 @@ func newAPITestEnv(t *testing.T) *apiTestEnv {
 	invitationSvc := service.NewInvitationService(
 		invitationRepo, membershipRepo, tenantRoleRepo, deptMemRepo,
 		tenantRepo, rpClient, nil, txRunner, nil, invitationExpiryDays,
-	)
+	).WithCatalog(catalogSvc)
 	operatorSvc := service.NewOperatorService(
 		tenantRepo, tenantRoleRepo, membershipRepo, nil, txRunner,
-	)
+	).WithCatalog(catalogSvc)
 
 	// ── HTTP handlers + router ─────────────────────────────────────────
 	tenantH := httpadapter.NewTenantHandler(tenantSvc)
@@ -569,7 +584,7 @@ func newTestTenant(t *testing.T, e *apiTestEnv) *testTenant {
 	suspRV := e.addMember(t, tt.TenantID, tt.SuspendedID, "susp@test.com", "Suspended")
 
 	// Grant admin role
-	e.grantRole(t, tt.TenantID, tt.OwnerID, tt.AdminID, []string{"tenant_admin"}, adminRV)
+	e.grantRole(t, tt.TenantID, tt.OwnerID, tt.AdminID, []string{ScenarioAdminRoleID.String()}, adminRV)
 
 	// Confirm member record_version (after potential role reconcile)
 	_ = memberRV

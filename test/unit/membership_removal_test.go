@@ -269,7 +269,7 @@ func TestMembership_ValidateAndEmitAssigneeOverride_AssigneeNotAMember(t *testin
 	// Actor is tender_admin so passes AUTH-3. Assignee lookup fails.
 	r := &fakeRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	m := &fakeMemRepoFull{
@@ -286,7 +286,7 @@ func TestMembership_ValidateAndEmitAssigneeOverride_AssigneeNotAMember(t *testin
 func TestMembership_ValidateAndEmitAssigneeOverride_AssigneeSuspendedIsIneligible(t *testing.T) {
 	r := &fakeRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 	}
 	m := &fakeMemRepoFull{
@@ -309,7 +309,7 @@ func TestMembership_ValidateAndEmitAssigneeOverride_AssigneeWrongDepartmentIneli
 	deptID := uuid.New()
 	r := &fakeRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	m := &fakeMemRepoFull{
@@ -333,7 +333,7 @@ func TestMembership_ValidateAndEmitAssigneeOverride_AssigneeBelowRequiredLevelIn
 	deptID := uuid.New()
 	r := &fakeRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	m := &fakeMemRepoFull{
@@ -357,7 +357,7 @@ func TestMembership_ValidateAndEmitAssigneeOverride_HappyPath(t *testing.T) {
 	deptID := uuid.New()
 	r := &fakeRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	m := &fakeMemRepoFull{

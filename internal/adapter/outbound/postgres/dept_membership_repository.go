@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type DeptMembershipRepository struct {
@@ -23,7 +22,7 @@ func NewDeptMembershipRepository(pool *pgcommon.Pool) *DeptMembershipRepository 
 
 const dmCols = `id, tenant_id, user_id, tenant_membership_id, department_id, role_level, granted_by, record_version, created_at, updated_at, deleted_at`
 
-func scanDeptMembership(row pgx.Row) (*domain.DeptMembership, error) {
+func scanDeptMembership(row pgcommon.Row) (*domain.DeptMembership, error) {
 	var d domain.DeptMembership
 	var lvl string
 	if err := row.Scan(&d.ID, &d.TenantID, &d.UserID, &d.TenantMembershipID, &d.DepartmentID, &lvl, &d.GrantedBy, &d.RecordVersion, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt); err != nil {
@@ -54,7 +53,7 @@ func (r *DeptMembershipRepository) ListByDepartment(ctx context.Context, tenantI
 
 func (r *DeptMembershipRepository) listWhere(ctx context.Context, whereClause string, args ...any) ([]domain.DeptMembership, error) {
 	var out []domain.DeptMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+dmCols+` FROM dept_memberships `+whereClause, args...)
 		if err != nil {
 			return err
@@ -87,7 +86,7 @@ func (r *DeptMembershipRepository) listWhere(ctx context.Context, whereClause st
 // transaction-scoped, released automatically on commit/rollback.
 func (r *DeptMembershipRepository) Assign(ctx context.Context, tenantID, userID, departmentID, membershipID uuid.UUID, level domain.DeptRole, grantedBy uuid.UUID) (*domain.DeptMembership, *domain.DeptMembership, error) {
 	var out, previous *domain.DeptMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		if _, err := tx.Exec(ctx,
 			`SELECT pg_advisory_xact_lock(hashtextextended($1::text || $2::text || $3::text, 0))`,
 			tenantID, userID, departmentID); err != nil {
@@ -102,7 +101,7 @@ func (r *DeptMembershipRepository) Assign(ctx context.Context, tenantID, userID,
 			FOR UPDATE`,
 			tenantID, userID, departmentID)
 		existing, err := scanDeptMembership(row)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !errors.Is(err, pgcommon.ErrNoRows) {
 			return err
 		}
 		previous = existing
@@ -137,7 +136,7 @@ func (r *DeptMembershipRepository) Assign(ctx context.Context, tenantID, userID,
 			RETURNING `+dmCols,
 			tenantID, userID, membershipID, departmentID, string(level), grantedBy)
 		created, err := scanDeptMembership(newRow)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !errors.Is(err, pgcommon.ErrNoRows) {
 			return err
 		}
 		if created != nil {
@@ -161,7 +160,7 @@ func (r *DeptMembershipRepository) Assign(ctx context.Context, tenantID, userID,
 
 func (r *DeptMembershipRepository) Remove(ctx context.Context, tenantID, userID, departmentID uuid.UUID) (*domain.DeptMembership, error) {
 	var out *domain.DeptMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			UPDATE dept_memberships SET deleted_at = now()
 			WHERE tenant_id = $1 AND user_id = $2 AND department_id = $3 AND deleted_at IS NULL
@@ -169,7 +168,7 @@ func (r *DeptMembershipRepository) Remove(ctx context.Context, tenantID, userID,
 			tenantID, userID, departmentID)
 		dm, err := scanDeptMembership(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrMemberNotFound, "dept membership not found")
 			}
 			return err
@@ -184,7 +183,7 @@ func (r *DeptMembershipRepository) Remove(ctx context.Context, tenantID, userID,
 // Soft-deletes every active dept_membership row for the given (tenant, dept).
 func (r *DeptMembershipRepository) SoftDeleteAllForDept(ctx context.Context, tenantID, departmentID uuid.UUID) ([]domain.DeptMembership, error) {
 	var out []domain.DeptMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			UPDATE dept_memberships SET deleted_at = now()
 			WHERE tenant_id = $1 AND department_id = $2 AND deleted_at IS NULL
@@ -216,7 +215,7 @@ func (r *DeptMembershipRepository) SoftDeleteAllForDept(ctx context.Context, ten
 // for those, which DOES optimistic-lock the target row.
 func (r *DeptMembershipRepository) SoftDeleteAllForUser(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.DeptMembership, error) {
 	var out []domain.DeptMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			UPDATE dept_memberships SET deleted_at = now()
 			WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL

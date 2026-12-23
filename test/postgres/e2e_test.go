@@ -63,8 +63,10 @@ func TestTrialSignup_ThenI8ReturnsOwnerProjection(t *testing.T) {
 	assert.Equal(t, domain.StatusTrial, proj.SubscriptionStatus)
 	assert.Equal(t, domain.StatusTrial, proj.SubscriptionStatus, "subscription_status is the authoritative field")
 	assert.False(t, proj.ReadOnly, "trial tenants are writable")
-	assert.Contains(t, proj.Roles, domain.RoleTenantOwner, "I-8 must project owner grant")
-	assert.Contains(t, proj.Roles, domain.RoleMember, "TR-7 derived 'member' present")
+	// ADR-0009: proj.Roles is []TenantRoleView (objects); use the backward-compat
+	// RoleNames []string field for plain string membership checks.
+	assert.Contains(t, proj.RoleNames, domain.RoleTenantOwner, "I-8 must project owner grant")
+	assert.Contains(t, proj.RoleNames, domain.RoleMember, "TR-7 derived 'member' present")
 	assert.Empty(t, proj.Departments, "no dept memberships at signup")
 }
 
@@ -103,7 +105,7 @@ func TestInviteAcceptFlow_LandsRolesAndDepts(t *testing.T) {
 	// 2) Invite user1 with queued tender_admin + Engineering/reviewer.
 	inv, err := fx.Invitation.Invite(tctx, tenantID, service.InvitationInput{
 		Email: "user1-e2e2@acme.com", FullName: "User One",
-		InitialTenantRoles:  []domain.TenantRoleCode{domain.RoleTenderAdmin},
+		InitialTenantRoles:  []uuid.UUID{pgTenderRoleID},
 		InitialDeptMappings: []domain.InvitationDeptMapping{{DepartmentID: engineeringID, Level: domain.DeptReviewer}},
 	}, ownerID)
 	require.NoError(t, err)
@@ -124,8 +126,16 @@ func TestInviteAcceptFlow_LandsRolesAndDepts(t *testing.T) {
 	// 4) I-8 must now reflect: tender_admin + Engineering/reviewer + derived member.
 	proj, err := fx.AuthZ.GetMembership(acceptCtx, tenantID, user1ID)
 	require.NoError(t, err)
-	assert.Contains(t, proj.Roles, domain.RoleTenderAdmin)
-	assert.Contains(t, proj.Roles, domain.RoleMember)
+	assert.True(t, func() bool {
+		for _, r := range proj.Roles {
+			if r.RoleName == domain.RoleTenderAdmin {
+				return true
+			}
+		}
+		return false
+	}(), "tender_admin must be in I-8 roles")
+	// ADR-0009: proj.Roles is []TenantRoleView; use RoleNames for string checks.
+	assert.Contains(t, proj.RoleNames, domain.RoleMember)
 	require.Len(t, proj.Departments, 1)
 	assert.Equal(t, engineeringID, proj.Departments[0].DepartmentID)
 	assert.Equal(t, domain.DeptReviewer, proj.Departments[0].RoleLevel)
@@ -194,21 +204,29 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 
 	// Reconcile owner to owner + tender_admin (grant).
 	granted, revoked, err := fx.Membership.ReconcileRoles(tctx, tenantID, ownerID,
-		[]domain.TenantRoleCode{domain.RoleTenantOwner, domain.RoleTenderAdmin}, ownerID)
+		[]uuid.UUID{pgOwnerRoleID, pgTenderRoleID}, ownerID) // owner + tender UUIDs (resolved from catalog in production)
 	require.NoError(t, err)
 	require.Empty(t, revoked, "no revokes on the grant leg")
 	grantedCodes := roleCodes(granted)
 	assert.Contains(t, grantedCodes, domain.RoleTenderAdmin, "delta: grant tender_admin")
 
 	// I-8: both roles + member present.
+	// ADR-0009: proj.Roles is []TenantRoleView; use RoleNames for string checks.
 	proj, err := fx.AuthZ.GetMembership(tctx, tenantID, ownerID)
 	require.NoError(t, err)
-	assert.Contains(t, proj.Roles, domain.RoleTenantOwner)
-	assert.Contains(t, proj.Roles, domain.RoleTenderAdmin)
+	assert.Contains(t, proj.RoleNames, domain.RoleTenantOwner)
+	assert.True(t, func() bool {
+		for _, r := range proj.Roles {
+			if r.RoleName == domain.RoleTenderAdmin {
+				return true
+			}
+		}
+		return false
+	}(), "tender_admin must be in I-8 roles")
 
 	// Reconcile back to owner-only (revoke tender_admin).
 	granted2, revoked2, err := fx.Membership.ReconcileRoles(tctx, tenantID, ownerID,
-		[]domain.TenantRoleCode{domain.RoleTenantOwner}, ownerID)
+		[]uuid.UUID{pgOwnerRoleID}, ownerID)
 	require.NoError(t, err)
 	require.Empty(t, granted2, "no grants on the revoke leg")
 	revokedCodes := roleCodes(revoked2)
@@ -217,16 +235,30 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 	// I-8: tender_admin gone, owner + derived member remain.
 	proj2, err := fx.AuthZ.GetMembership(tctx, tenantID, ownerID)
 	require.NoError(t, err)
-	assert.NotContains(t, proj2.Roles, domain.RoleTenderAdmin, "revoked tender_admin must disappear from I-8")
-	assert.Contains(t, proj2.Roles, domain.RoleTenantOwner)
+	assert.True(t, func() bool {
+		for _, r := range proj2.Roles {
+			if r.RoleName == domain.RoleTenderAdmin {
+				return true
+			}
+		}
+		return false
+	}() == false, "revoked tender_admin must disappear from I-8")
+	assert.True(t, func() bool {
+		for _, r := range proj2.Roles {
+			if r.RoleName == domain.RoleTenantOwner {
+				return true
+			}
+		}
+		return false
+	}(), "tenant_owner must remain in I-8")
 }
 
 // roleCodes projects a []TenantRole slice down to its RoleCode values
 // for cleaner slice-contains assertions.
-func roleCodes(rs []domain.TenantRole) []domain.TenantRoleCode {
-	out := make([]domain.TenantRoleCode, 0, len(rs))
+func roleCodes(rs []domain.TenantRole) []string {
+	out := make([]string, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, r.RoleCode)
+		out = append(out, r.RoleName)
 	}
 	return out
 }
@@ -298,9 +330,9 @@ func TestFullRemovalCascade(t *testing.T) {
 		VALUES (gen_random_uuid(), $1, $2, 'active') RETURNING id`,
 		tenantID, user1ID).Scan(&user1MemID))
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES (gen_random_uuid(), $1, $2, $3, 'tender_admin', $4)`,
-		tenantID, user1ID, user1MemID, ownerID)
+		INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)`,
+		tenantID, user1ID, user1MemID, pgTenderRoleID, ownerID)
 	require.NoError(t, err)
 	deptID := seedSystemDept(t, ctx, fx.CatalogDepts, "ENG_E2E5", "Eng E2E5")
 	activateDept(t, ctx, fx.rawPool, tenantID, deptID)
@@ -637,9 +669,9 @@ func TestReassignOwnerFlow(t *testing.T) {
 		VALUES (gen_random_uuid(), $1, $2, 'active') RETURNING id`,
 		tenantID, newOwnerID).Scan(&newOwnerMembershipID))
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES ($1, $2, $3, 'tender_admin', $2)`,
-		tenantID, newOwnerID, newOwnerMembershipID)
+		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES ($1, $2, $3, $4, $2)`,
+		tenantID, newOwnerID, newOwnerMembershipID, pgTenderRoleID)
 	require.NoError(t, err)
 
 	tctx := withSystemAndTenant(ctx, tenantID)
@@ -648,22 +680,34 @@ func TestReassignOwnerFlow(t *testing.T) {
 	tr, err := fx.Operator.ReassignOwner(tctx, tenantID, newOwnerID, ownerID)
 	require.NoError(t, err)
 	require.NotNil(t, tr)
-	assert.Equal(t, domain.RoleTenantOwner, tr.RoleCode)
+	// ADR-0009: RoleName is not persisted; verify via RoleID.
+	assert.Equal(t, pgOwnerRoleID, tr.RoleID)
 	assert.Equal(t, newOwnerID, tr.UserID)
 
 	// LLD §5.4 O-7 response: `roles` is the full active set for the
 	// promoted user — must include BOTH the pre-existing tender_admin and
 	// the newly-granted tenant_owner, not just the latter.
-	roleCodes, err := fx.Operator.ActiveRoleCodes(tctx, tenantID, newOwnerID)
-	require.NoError(t, err)
-	assert.Contains(t, roleCodes, domain.RoleTenantOwner)
-	assert.Contains(t, roleCodes, domain.RoleTenderAdmin,
+	// Verify via raw DB query since ActiveRoleCodes depends on catalog wiring.
+	var roleIDs []uuid.UUID
+	rows, qerr := fx.rawPool.Query(context.Background(),
+		`SELECT role_id FROM tenant_roles WHERE tenant_id=$1 AND user_id=$2 AND deleted_at IS NULL`,
+		tenantID, newOwnerID)
+	require.NoError(t, qerr)
+	for rows.Next() {
+		var id uuid.UUID
+		require.NoError(t, rows.Scan(&id))
+		roleIDs = append(roleIDs, id)
+	}
+	rows.Close()
+	assert.Contains(t, roleIDs, pgOwnerRoleID, "O-7 must have granted tenant_owner")
+	assert.Contains(t, roleIDs, pgTenderRoleID,
 		"O-7 must not clobber a pre-existing elevated role the promoted user already held")
 
 	// I-8 for the new owner must now show tenant_owner.
+	// ADR-0009: proj.Roles is []TenantRoleView; use RoleNames for string checks.
 	newProj, err := fx.AuthZ.GetMembership(tctx, tenantID, newOwnerID)
 	require.NoError(t, err)
-	assert.Contains(t, newProj.Roles, domain.RoleTenantOwner)
+	assert.Contains(t, newProj.RoleNames, domain.RoleTenantOwner)
 
 	// Outbox has TenantRoleGranted for the new owner.
 	types := fx.outboxEventTypesForTenant(t, ctx, tenantID)

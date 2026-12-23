@@ -8,10 +8,9 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
-// TenantRoleRepository owns elevated grants. 'member' barred by chk_tr_no_member.
+// TenantRoleRepository owns elevated grants (ADR-0009: role_code → role_id uuid).
 type TenantRoleRepository struct {
 	pool *pgcommon.Pool
 }
@@ -22,15 +21,13 @@ func NewTenantRoleRepository(pool *pgcommon.Pool) *TenantRoleRepository {
 	return &TenantRoleRepository{pool: pool}
 }
 
-const tenantRoleCols = `id, tenant_id, user_id, tenant_membership_id, role_code, granted_by, record_version, created_at, updated_at, deleted_at`
+const tenantRoleCols = `id, tenant_id, user_id, tenant_membership_id, role_id, granted_by, record_version, created_at, updated_at, deleted_at`
 
-func scanTenantRole(row pgx.Row) (*domain.TenantRole, error) {
+func scanTenantRole(row pgcommon.Row) (*domain.TenantRole, error) {
 	var r domain.TenantRole
-	var role string
-	if err := row.Scan(&r.ID, &r.TenantID, &r.UserID, &r.TenantMembershipID, &role, &r.GrantedBy, &r.RecordVersion, &r.CreatedAt, &r.UpdatedAt, &r.DeletedAt); err != nil {
+	if err := row.Scan(&r.ID, &r.TenantID, &r.UserID, &r.TenantMembershipID, &r.RoleID, &r.GrantedBy, &r.RecordVersion, &r.CreatedAt, &r.UpdatedAt, &r.DeletedAt); err != nil {
 		return nil, err
 	}
-	r.RoleCode = domain.TenantRoleCode(role)
 	return &r, nil
 }
 
@@ -45,31 +42,19 @@ func (r *TenantRoleRepository) ListByUsers(ctx context.Context, tenantID uuid.UU
 		return nil, nil
 	}
 	// BUG-4: ids bound as text[] (uuidStrings) and cast — pgx cannot encode
-	// a []uuid.UUID in PgBouncer simple-protocol mode ("cannot find encode
-	// plan ... unknown type (OID 0)"), so P-4 answered 500 on every call.
+	// a []uuid.UUID in PgBouncer simple-protocol mode.
 	return r.listWhere(ctx, `WHERE tenant_id = $1 AND user_id = ANY($2::uuid[]) AND deleted_at IS NULL`, tenantID, uuidStrings(userIDs))
 }
 
-// uuidStrings renders ids as strings for a `$n::uuid[]` parameter. pgx can
-// encode a []string in both the extended and the simple protocol; it cannot
-// encode []uuid.UUID when the server does not describe the parameter type
-// (simple protocol, PG_BOUNCER_MODE=true).
-func uuidStrings(ids []uuid.UUID) []string {
-	out := make([]string, len(ids))
-	for i, id := range ids {
-		out[i] = id.String()
-	}
-	return out
-}
-
-func (r *TenantRoleRepository) ListByRole(ctx context.Context, tenantID uuid.UUID, role domain.TenantRoleCode) ([]domain.TenantRole, error) {
-	return r.listWhere(ctx, `WHERE tenant_id = $1 AND role_code = $2 AND deleted_at IS NULL`, tenantID, string(role))
+// ListByRoleID returns all users holding the given role UUID (ADR-0009).
+func (r *TenantRoleRepository) ListByRoleID(ctx context.Context, tenantID, roleID uuid.UUID) ([]domain.TenantRole, error) {
+	return r.listWhere(ctx, `WHERE tenant_id = $1 AND role_id = $2 AND deleted_at IS NULL`, tenantID, roleID)
 }
 
 func (r *TenantRoleRepository) listWhere(ctx context.Context, whereClause string, args ...any) ([]domain.TenantRole, error) {
 	var out []domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+tenantRoleCols+` FROM tenant_roles `+whereClause+` ORDER BY role_code`, args...)
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+tenantRoleCols+` FROM tenant_roles `+whereClause+` ORDER BY role_id`, args...)
 		if err != nil {
 			return err
 		}
@@ -87,26 +72,27 @@ func (r *TenantRoleRepository) listWhere(ctx context.Context, whereClause string
 }
 
 // CountActiveOwners is the hot-path TM-8 guard query.
-func (r *TenantRoleRepository) CountActiveOwners(ctx context.Context, tenantID uuid.UUID) (int, error) {
+// ownerRoleID is the Catalog UUID for "tenant_owner" (resolved from om:roles cache).
+func (r *TenantRoleRepository) CountActiveOwners(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
 	var n int
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT count(*) FROM tenant_roles
-			WHERE tenant_id = $1 AND role_code = 'tenant_owner' AND deleted_at IS NULL`, tenantID).Scan(&n)
+			WHERE tenant_id = $1 AND role_id = $2 AND deleted_at IS NULL`, tenantID, ownerRoleID).Scan(&n)
 	})
 	return n, err
 }
 
 // CountActiveOwnersActive is the suspend-path TM-8 guard query.
 // Joins tenant_memberships to exclude suspended owners from the count.
-func (r *TenantRoleRepository) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
+func (r *TenantRoleRepository) CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
 	var n int
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT count(*)
 			FROM   tenant_roles tr
 			WHERE  tr.tenant_id = $1
-			  AND  tr.role_code = 'tenant_owner'
+			  AND  tr.role_id   = $2
 			  AND  tr.deleted_at IS NULL
 			  AND  EXISTS (
 			           SELECT 1
@@ -115,7 +101,7 @@ func (r *TenantRoleRepository) CountActiveOwnersActive(ctx context.Context, tena
 			             AND  tm.user_id    = tr.user_id
 			             AND  tm.status     = 'active'
 			             AND  tm.deleted_at IS NULL
-			       )`, tenantID).Scan(&n)
+			       )`, tenantID, ownerRoleID).Scan(&n)
 	})
 	return n, err
 }
@@ -125,20 +111,18 @@ func (r *TenantRoleRepository) Grant(ctx context.Context, tr *domain.TenantRole)
 		tr.ID = uuid.New()
 	}
 	var out *domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
-		// LLD §5.4 O-7 line 2069 mandates ON CONFLICT DO NOTHING for
-		// idempotent role grants. Uniqueness enforced by uq_tenant_roles_active
-		// partial index. If the caller re-submits, we fall through to a SELECT
-		// of the existing row (RETURNING is empty on conflict).
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		// ON CONFLICT DO NOTHING for idempotent role grants (uq_tenant_roles_user_role
+		// partial index on (tenant_id, user_id, role_id) WHERE deleted_at IS NULL).
 		row := tx.QueryRow(ctx, `
-			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by)
+			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by)
 			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (tenant_id, user_id, role_code) WHERE deleted_at IS NULL
+			ON CONFLICT (tenant_id, user_id, role_id) WHERE deleted_at IS NULL
 			DO NOTHING
 			RETURNING `+tenantRoleCols,
-			tr.ID, tr.TenantID, tr.UserID, tr.TenantMembershipID, string(tr.RoleCode), tr.GrantedBy)
+			tr.ID, tr.TenantID, tr.UserID, tr.TenantMembershipID, tr.RoleID, tr.GrantedBy)
 		created, err := scanTenantRole(row)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !errors.Is(err, pgcommon.ErrNoRows) {
 			return err
 		}
 		if created != nil {
@@ -148,8 +132,8 @@ func (r *TenantRoleRepository) Grant(ctx context.Context, tr *domain.TenantRole)
 		// Idempotent path — role already granted; return existing row.
 		winner := tx.QueryRow(ctx, `
 			SELECT `+tenantRoleCols+` FROM tenant_roles
-			WHERE tenant_id = $1 AND user_id = $2 AND role_code = $3 AND deleted_at IS NULL`,
-			tr.TenantID, tr.UserID, string(tr.RoleCode))
+			WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3 AND deleted_at IS NULL`,
+			tr.TenantID, tr.UserID, tr.RoleID)
 		final, ferr := scanTenantRole(winner)
 		if ferr != nil {
 			return ferr
@@ -160,17 +144,17 @@ func (r *TenantRoleRepository) Grant(ctx context.Context, tr *domain.TenantRole)
 	return out, err
 }
 
-func (r *TenantRoleRepository) Revoke(ctx context.Context, tenantID, userID uuid.UUID, role domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *TenantRoleRepository) Revoke(ctx context.Context, tenantID, userID, roleID uuid.UUID) (*domain.TenantRole, error) {
 	var out *domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			UPDATE tenant_roles SET deleted_at = now()
-			WHERE tenant_id = $1 AND user_id = $2 AND role_code = $3 AND deleted_at IS NULL
+			WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3 AND deleted_at IS NULL
 			RETURNING `+tenantRoleCols,
-			tenantID, userID, string(role))
+			tenantID, userID, roleID)
 		tr, err := scanTenantRole(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrMemberNotFound, "role grant not found")
 			}
 			return err
@@ -183,7 +167,7 @@ func (r *TenantRoleRepository) Revoke(ctx context.Context, tenantID, userID uuid
 
 func (r *TenantRoleRepository) SoftDeleteAllForUser(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.TenantRole, error) {
 	var out []domain.TenantRole
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			UPDATE tenant_roles SET deleted_at = now()
 			WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL

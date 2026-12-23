@@ -71,15 +71,15 @@ func TestLLDFix_BUG4_ListByUsersWorksInSimpleProtocol(t *testing.T) {
 		INSERT INTO tenant_memberships (tenant_id, user_id, status) VALUES ($1, $2, 'active') RETURNING id`,
 		tenantID, userID).Scan(&memID))
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES ($1, $2, $3, 'tenant_admin', $2)`, tenantID, userID, memID)
+		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES ($1, $2, $3, $4, $2)`, tenantID, userID, memID, pgAdminRoleID)
 	require.NoError(t, err)
 
 	tctx := withTenant(ctx, tenantID)
 	roles, err := pgadapter.NewTenantRoleRepository(appPool).ListByUsers(tctx, tenantID, []uuid.UUID{userID, uuid.New()})
 	require.NoError(t, err)
 	require.Len(t, roles, 1)
-	assert.Equal(t, domain.RoleTenantAdmin, roles[0].RoleCode)
+	assert.Equal(t, pgAdminRoleID, roles[0].RoleID)
 
 	_, err = pgadapter.NewDeptMembershipRepository(appPool).ListByUsers(tctx, tenantID, []uuid.UUID{userID})
 	require.NoError(t, err)
@@ -233,8 +233,8 @@ func TestLLDFix_BUG6_ConcurrentLastOwnersRemoved_OwnerlessSet(t *testing.T) {
 			INSERT INTO tenant_memberships (tenant_id, user_id, status) VALUES ($1, $2, 'active') RETURNING id`,
 			tenantID, ownerB).Scan(&memID))
 		_, err := fx.rawPool.Exec(ctx, `
-			INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-			VALUES ($1, $2, $3, 'tenant_owner', $2)`, tenantID, ownerB, memID)
+			INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+			VALUES ($1, $2, $3, $4, $2)`, tenantID, ownerB, memID, pgOwnerRoleID)
 		require.NoError(t, err)
 
 		var wg sync.WaitGroup
@@ -262,8 +262,8 @@ func bug9AddOwner(t *testing.T, ctx context.Context, fx *testFixtures, tenantID 
 		INSERT INTO tenant_memberships (tenant_id, user_id, status) VALUES ($1, $2, $3::membership_status) RETURNING id`,
 		tenantID, userID, status).Scan(&memID))
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES ($1, $2, $3, 'tenant_owner', $2)`, tenantID, userID, memID)
+		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES ($1, $2, $3, $4, $2)`, tenantID, userID, memID, pgOwnerRoleID)
 	require.NoError(t, err)
 }
 
@@ -509,8 +509,8 @@ func bug9fAddOwner(t *testing.T, ctx context.Context, fx *testFixtures, tenantID
 		INSERT INTO tenant_memberships (tenant_id, user_id, status) VALUES ($1, $2, $3::membership_status) RETURNING id`,
 		tenantID, userID, status).Scan(&memID))
 	_, err := fx.rawPool.Exec(ctx, `
-		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-		VALUES ($1, $2, $3, 'tenant_owner', $2)`, tenantID, userID, memID)
+		INSERT INTO tenant_roles (tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+		VALUES ($1, $2, $3, $4, $2)`, tenantID, userID, memID, pgOwnerRoleID)
 	require.NoError(t, err)
 	return userID
 }
@@ -524,7 +524,7 @@ func bug9fState(t *testing.T, ctx context.Context, fx *testFixtures, tenantID, u
 	var owner bool
 	require.NoError(t, fx.rawPool.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2
-		               AND role_code = 'tenant_owner' AND deleted_at IS NULL)`, tenantID, userID).Scan(&owner))
+		               AND role_id = $3 AND deleted_at IS NULL)`, tenantID, userID, pgOwnerRoleID).Scan(&owner))
 	return status, owner
 }
 
@@ -566,7 +566,7 @@ func TestBUG9_ReconcileStripActiveOwner_OtherSuspended_Refused(t *testing.T) {
 	bug9fAddOwner(t, ctx, fx, tenantID, "suspended")
 
 	_, _, err := fx.Membership.ReconcileRoles(withSystemAndTenant(ctx, tenantID), tenantID, ownerA,
-		[]domain.TenantRoleCode{}, ownerA)
+		[]uuid.UUID{}, ownerA)
 	assert.ErrorIs(t, err, domain.ErrLastOwnerRemoval)
 	_, owner := bug9fState(t, ctx, fx, tenantID, ownerA)
 	assert.True(t, owner, "A keeps tenant_owner")
@@ -581,7 +581,7 @@ func TestBUG9_ReconcileStripSuspendedOwner_OtherActive_Succeeds(t *testing.T) {
 	ownerB := bug9fAddOwner(t, ctx, fx, tenantID, "suspended")
 
 	_, revoked, err := fx.Membership.ReconcileRoles(withSystemAndTenant(ctx, tenantID), tenantID, ownerB,
-		[]domain.TenantRoleCode{}, ownerA)
+		[]uuid.UUID{}, ownerA)
 	require.NoError(t, err)
 	require.Len(t, revoked, 1)
 	_, owner := bug9fState(t, ctx, fx, tenantID, ownerB)

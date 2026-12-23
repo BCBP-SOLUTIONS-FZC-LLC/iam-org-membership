@@ -26,23 +26,25 @@ type b9Roles struct {
 	active        []int
 	activeCalls   int
 	softDeleted   bool
-	revoked       []domain.TenantRoleCode
+	revoked       []uuid.UUID
 }
 
 func (r *b9Roles) ListByUser(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
 	if !r.targetIsOwner {
 		return nil, nil
 	}
-	return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenantOwner}}, nil
+	return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 }
 func (r *b9Roles) ListByUsers(context.Context, uuid.UUID, []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *b9Roles) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *b9Roles) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *b9Roles) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return r.total, nil }
-func (r *b9Roles) CountActiveOwnersActive(context.Context, uuid.UUID) (int, error) {
+func (r *b9Roles) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return r.total, nil
+}
+func (r *b9Roles) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
 	i := r.activeCalls
 	if i >= len(r.active) {
 		i = len(r.active) - 1
@@ -54,16 +56,16 @@ func (r *b9Roles) Grant(_ context.Context, tr *domain.TenantRole) (*domain.Tenan
 	out := *tr
 	return &out, nil
 }
-func (r *b9Roles) Revoke(_ context.Context, tid, uid uuid.UUID, code domain.TenantRoleCode) (*domain.TenantRole, error) {
-	r.revoked = append(r.revoked, code)
-	return &domain.TenantRole{TenantID: tid, UserID: uid, RoleCode: code}, nil
+func (r *b9Roles) Revoke(_ context.Context, tid, uid, roleID uuid.UUID) (*domain.TenantRole, error) {
+	r.revoked = append(r.revoked, roleID)
+	return &domain.TenantRole{TenantID: tid, UserID: uid, RoleID: roleID, RoleName: domain.RoleTenantOwner}, nil
 }
 func (r *b9Roles) SoftDeleteAllForUser(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
 	r.softDeleted = true
 	if !r.targetIsOwner {
 		return nil, nil
 	}
-	return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenantOwner}}, nil
+	return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 }
 
 var _ port.TenantRoleRepository = (*b9Roles)(nil)
@@ -119,7 +121,8 @@ func b9NoDepts() *ruDeptMemRepo {
 
 func b9MembershipSvc(m port.MembershipRepository, r port.TenantRoleRepository) *service.MembershipService {
 	return service.NewMembershipService(m, r, b9NoDepts(), &port.TenantRepositoryNoop{}, nil, nil,
-		&fakeRPClient{}, nil, &ruTxRunner{}, nil)
+		&fakeRPClient{}, nil, &ruTxRunner{}, nil).
+		WithCatalog(&unitOwnerCatalog{})
 }
 
 func b9Statuses(s ...domain.MembershipStatus) []domain.MembershipStatus { return s }
@@ -185,7 +188,7 @@ func TestBUG9F_P28_StripSuspendedOwner_OtherActive_Succeeds(t *testing.T) {
 	_, revoked, err := b9MembershipSvc(m, r).ReconcileRoles(context.Background(), uuid.New(), uuid.New(), nil, uuid.New())
 	require.NoError(t, err)
 	require.Len(t, revoked, 1)
-	assert.Equal(t, domain.RoleTenantOwner, revoked[0].RoleCode)
+	assert.Equal(t, domain.RoleTenantOwner, revoked[0].RoleName)
 }
 
 // Control (guards the in-lock re-read): the target looked active before the

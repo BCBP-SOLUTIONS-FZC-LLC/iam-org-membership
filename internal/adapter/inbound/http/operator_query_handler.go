@@ -190,9 +190,7 @@ func (h *OperatorQueryHandler) ListMembers(c *gin.Context) {
 	resp := OperatorMemberListResponse{Items: make([]OperatorMemberItem, len(page.Items))}
 	for i, it := range page.Items {
 		roles := make([]string, len(it.Roles))
-		for j, r := range it.Roles {
-			roles[j] = string(r)
-		}
+		copy(roles, it.Roles)
 		resp.Items[i] = OperatorMemberItem{UserID: it.UserID, Roles: roles}
 	}
 	if page.NextCursor != nil {

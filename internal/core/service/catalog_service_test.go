@@ -37,6 +37,10 @@ func (f *fakeCatalogAdminClient) Plans(ctx context.Context) ([]port.CatalogPlan,
 	return nil, errors.New("not used")
 }
 
+func (f *fakeCatalogAdminClient) Roles(_ context.Context, _ uuid.UUID) ([]port.CatalogRole, error) {
+	return nil, nil
+}
+
 var _ port.CatalogAdminClient = (*fakeCatalogAdminClient)(nil)
 
 // csCache is a minimal in-memory port.Cache for CatalogService tests.

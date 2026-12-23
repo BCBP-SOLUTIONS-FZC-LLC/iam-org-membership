@@ -159,3 +159,100 @@ func TestPlans_500Status_IncrementsMetricAndErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
 }
+
+// ── Roles (CAT-I3) ──────────────────────────────────────────────────────────
+
+func TestRoles_Happy(t *testing.T) {
+	tenantID := uuid.New()
+	roleID := uuid.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/api/v1/internal/roles", r.URL.Path)
+		assert.Equal(t, tenantID.String(), r.URL.Query().Get("tenant_id"))
+		assert.Equal(t, "iam-system", r.Header.Get("x-user-id"))
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"roles": []map[string]any{
+				{
+					"id": roleID.String(), "name": "tenant_owner",
+					"display_name": "Owner", "requires_mfa": true, "is_active": true,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewHTTPClient(srv.URL, 5*time.Second, nil)
+	roles, err := c.Roles(context.Background(), tenantID)
+	require.NoError(t, err)
+	require.Len(t, roles, 1)
+	assert.Equal(t, roleID, roles[0].ID)
+	assert.Equal(t, "tenant_owner", roles[0].Name)
+	assert.Equal(t, "Owner", roles[0].DisplayName)
+	assert.True(t, roles[0].RequiresMFA)
+	assert.True(t, roles[0].IsActive)
+}
+
+func TestRoles_WithTenantScopedRole(t *testing.T) {
+	tenantID := uuid.New()
+	roleID := uuid.New()
+	tenantIDStr := tenantID.String()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"roles": []map[string]any{
+				{
+					"id": roleID.String(), "name": "director",
+					"tenant_id": &tenantIDStr,
+					"is_active": true,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewHTTPClient(srv.URL, 5*time.Second, nil)
+	roles, err := c.Roles(context.Background(), tenantID)
+	require.NoError(t, err)
+	require.Len(t, roles, 1)
+	require.NotNil(t, roles[0].TenantID)
+	assert.Equal(t, tenantID, *roles[0].TenantID)
+}
+
+func TestRoles_EmptyBaseURL_Errors(t *testing.T) {
+	c := New(nil)
+	_, err := c.Roles(context.Background(), uuid.New())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "baseURL not configured")
+}
+
+func TestRoles_NonOKStatus_Errors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"code":"insufficient_role"}`))
+	}))
+	defer srv.Close()
+
+	c := NewHTTPClient(srv.URL, 5*time.Second, nil)
+	_, err := c.Roles(context.Background(), uuid.New())
+	require.Error(t, err)
+}
+
+func TestRoles_500Status_IncrementsMetricAndErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":"internal_error"}`))
+	}))
+	defer srv.Close()
+
+	c := NewHTTPClient(srv.URL, 5*time.Second, nil)
+	_, err := c.Roles(context.Background(), uuid.New())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "500")
+}
+
+func TestRoles_TransportError(t *testing.T) {
+	c := NewHTTPClient("http://127.0.0.1:1", 100*time.Millisecond, nil)
+	_, err := c.Roles(context.Background(), uuid.New())
+	require.Error(t, err)
+}

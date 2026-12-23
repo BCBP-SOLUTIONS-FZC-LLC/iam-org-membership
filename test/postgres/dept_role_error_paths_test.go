@@ -403,21 +403,21 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleCode:           domain.RoleTenantAdmin,
-			GrantedBy:          grantedBy,
+			RoleID:             pgAdminRoleID, RoleName: domain.RoleTenantAdmin,
+			GrantedBy: grantedBy,
 		}
 
 		first, err := repo.Grant(tctx, tr)
 		require.NoError(t, err)
 		require.NotNil(t, first)
-		assert.Equal(t, domain.RoleTenantAdmin, first.RoleCode)
+		assert.Equal(t, pgAdminRoleID, first.RoleID)
 
 		tr2 := &domain.TenantRole{
 			TenantID:           tenantID,
 			UserID:             userID,
 			TenantMembershipID: memID,
-			RoleCode:           domain.RoleTenantAdmin,
-			GrantedBy:          grantedBy,
+			RoleID:             pgAdminRoleID, RoleName: domain.RoleTenantAdmin,
+			GrantedBy: grantedBy,
 		}
 		second, err := repo.Grant(tctx, tr2)
 		require.NoError(t, err)
@@ -438,8 +438,8 @@ func TestDRepo_TenantRole(t *testing.T) {
 			TenantID:           tenantID,
 			UserID:             uuid.New(),
 			TenantMembershipID: uuid.New(),
-			RoleCode:           domain.RoleTenantAdmin,
-			GrantedBy:          uuid.New(),
+			RoleID:             uuid.Nil, RoleName: domain.RoleTenantAdmin,
+			GrantedBy: uuid.New(),
 		}
 		_, err := repo.Grant(cancelCtx, tr)
 		assert.Error(t, err, "cancelled context must return an error from Grant")
@@ -452,7 +452,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 		tenantID := seedTenant(t, ctx, rawPool, "tr-revoke-notfound")
 		tctx := withTenant(ctx, tenantID)
 		repo := pgadapter.NewTenantRoleRepository(appPool)
-		result, err := repo.Revoke(tctx, tenantID, uuid.New(), domain.RoleTenantAdmin)
+		result, err := repo.Revoke(tctx, tenantID, uuid.New(), uuid.Nil)
 		assert.Nil(t, result)
 		require.Error(t, err)
 		var de *domain.DomainError
@@ -470,7 +470,7 @@ func TestDRepo_TenantRole(t *testing.T) {
 		cancelCtx, cancel := context.WithCancel(tctx)
 		cancel()
 		repo := pgadapter.NewTenantRoleRepository(appPool)
-		_, err := repo.Revoke(cancelCtx, tenantID, uuid.New(), domain.RoleTenantAdmin)
+		_, err := repo.Revoke(cancelCtx, tenantID, uuid.New(), uuid.Nil)
 		assert.Error(t, err, "cancelled context must return an error from Revoke")
 	})
 
@@ -502,9 +502,9 @@ func TestDRepo_TenantRole(t *testing.T) {
 		require.NoError(t, err)
 
 		_, err = rawPool.Exec(ctx, `
-			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by)
-			VALUES (gen_random_uuid(), $1, $2, $3, 'tenant_admin', $4)`,
-			tenantID, userID, memID, grantedBy)
+			INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)`,
+			tenantID, userID, memID, pgAdminRoleID, grantedBy)
 		require.NoError(t, err)
 
 		tctx := withTenant(ctx, tenantID)
@@ -513,6 +513,6 @@ func TestDRepo_TenantRole(t *testing.T) {
 		deleted, err := repo.SoftDeleteAllForUser(tctx, tenantID, userID)
 		require.NoError(t, err)
 		assert.Len(t, deleted, 1, "SoftDeleteAllForUser must return the soft-deleted role")
-		assert.Equal(t, domain.RoleTenantAdmin, deleted[0].RoleCode)
+		assert.Equal(t, pgAdminRoleID, deleted[0].RoleID)
 	})
 }

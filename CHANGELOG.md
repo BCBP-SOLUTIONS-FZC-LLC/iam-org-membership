@@ -6,6 +6,20 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added (2026-12-22 — ADR-0009 Option C: Company Defined Roles, LLD rev 2.78, migration 000015)
+
+- **Migration `000015_tenant_roles_role_id`** — drops `tenant_roles.role_code` (the `tenant_role` Postgres enum) and replaces it with `role_id uuid NOT NULL`. Drops `uq_tenant_roles_active` and `idx_tenant_roles_role`; creates `uq_tenant_roles_user_role (tenant_id, user_id, role_id) WHERE deleted_at IS NULL` and `idx_tenant_roles_role_id`. Adds `CHECK (role_id != uuid.Nil)`. Changes `pending_invitations.initial_tenant_roles` from `tenant_role[]` to `uuid[]`. Drops the `tenant_role` Postgres enum.
+- **`port.RoleCatalogReader`** — new interface (`Roles`, `RoleByID`, `FindRoleByName`). Implemented by `service.CatalogService`. Cache key: `om:roles:{tenant_id}` (600 s primary, `om:roles:stale:{tenant_id}` 24 h stale-if-error). Source: `GET /api/v1/internal/roles?tenant_id=<uuid>` (CAT-I3).
+- **`catalog-orgm-q` consumer** — added `RoleCatalogChanged` event handling; evicts `om:roles:{tenant_id}` and stale key via `processOnce` (inbox-deduped, same pattern as `PlanCatalogChanged`).
+- **I-8 response shape** — `MembershipProjection.Roles []TenantRoleCode` → `[]domain.TenantRoleView` with `role_id`, `role_name`, `role_display_name`, `requires_mfa`. Backward-compatible `role_names []string` field added for AuthZ Enrichment consumers prior to their ADR-0009 cutover (IAPI-5). `RoleNames` is omitted when empty.
+- **`ReconcileRoles` (P-28)** — now accepts `[]uuid.UUID` (Catalog role IDs) instead of `[]TenantRoleCode`. Validates each UUID against `om:roles` cache; rejects unknown or inactive role IDs; rejects `member` role UUID (TR-7). Fail-open when catalog is unavailable (validation skipped; DB `chk_tr_role_id_not_nil` still guards). `lastOwnerGuard` returns `ErrCatalogUnavailable` rather than a false-positive 422 when the catalog is unreachable.
+- **New internal endpoint** `GET /api/v1/internal/tenants/:id/roles/:role_id/members` — returns all users holding the given Catalog role UUID, with `role_name` resolved from `om:roles`. Callers: Notification router (Director/MD approval routing), Tender Service. Istio AuthorizationPolicy updated.
+- **`TenantRoleGranted` / `TenantRoleRevoked` event payloads** — `role_code string` replaced by `role_id uuid` + `role_name string`. Schemas updated (`additionalProperties: true` — additive change, existing consumers unaffected).
+- **I-21 (`GET /internal/tenants/:id/members`)** — `tenant_role=` query param replaced by `role_id=<uuid>` (ADR-0009: `TenantMemberFilter.TenantRole TenantRoleCode` → `RoleID *uuid.UUID`).
+- **`port.CatalogAdminClient.Roles(ctx, tenantID)`** (CAT-I3) — new method on the catalog HTTP client. `service.CatalogService` implements `port.RoleCatalogReader` on top of it.
+- **`OperatorService`, `ProvisioningService`, `InvitationService`, `MembershipService`, `TenantOwnerContactService`** — all receive `.WithCatalog(catalogReader)` injection. `ProvisioningService.TrialSignup` and `OperatorService.ReassignOwner` now fail with `ErrCatalogUnavailable` when the owner role UUID cannot be resolved, rather than storing `uuid.Nil`.
+- **`GroupMappingService` JIT (I-10)** — applies `role_id UUID` from GM-I1 to `tenant_roles`; `JITResult.GrantedTenantRoles` changed from `[]TenantRoleCode` to `[]uuid.UUID`.
+
 ### Added (2026-12-11 — LLM Ingestion Service admitted on I-17 for pre-purge erasure check (I4), LLD rev 2.77)
 
 - **`ingestion-system` principal** — new reserved principal (`00000000-0000-0000-0000-0000000000f1`), `IsIngestionSystem()` method on `RequestContext`, `IngestionSystemPrincipal`/`IngestionSystemSentinelUUID`/`IngestionSystemUUID` constants in `pkg/requestctx/principals.go`.

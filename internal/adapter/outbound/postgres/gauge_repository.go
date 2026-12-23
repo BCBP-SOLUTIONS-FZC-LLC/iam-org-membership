@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
-	"github.com/jackc/pgx/v5"
 )
 
 // GaugeRepository serves the read-only, cross-tenant aggregate queries that
@@ -74,7 +73,7 @@ func (r *GaugeRepository) CountParkedTenantEventsStale(ctx context.Context) (int
 
 func (r *GaugeRepository) count(ctx context.Context, sql string) (int64, error) {
 	var n int64
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, sql).Scan(&n)
 	})
 	if err != nil {
@@ -97,7 +96,7 @@ SELECT violation_type, count(*) FROM rls_violation_log
 // repository. Mirrors iam-user-profile's MaintenanceSweeper.RLSViolationCounts.
 func (r *GaugeRepository) RLSViolationCounts(ctx context.Context, window time.Duration) (map[string]int64, error) {
 	counts := make(map[string]int64)
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, rlsViolationCountsSQL, time.Now().UTC().Add(-window))
 		if err != nil {
 			return err

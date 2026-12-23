@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
 	"github.com/google/uuid"
 )
@@ -397,6 +398,11 @@ type SeatUsageResponse struct {
 // RoleLabelListResponse wraps the P-12 payload.
 type RoleLabelListResponse struct {
 	Items []RoleLabelResponse `json:"items"`
+}
+
+// MembersByRoleResponse is the new list-by-role endpoint response (ADR-0009 hand-off §5).
+type MembersByRoleResponse struct {
+	Members []service.RoleMemberEntry `json:"members"`
 }
 
 // InvitationListResponse wraps the P-30 payload.

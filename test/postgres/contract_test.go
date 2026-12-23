@@ -135,7 +135,7 @@ func TestContract_I8_SingleQueryResult_WithRolesAndDepts(t *testing.T) {
 	// Roles must still include the derived member + owner grant.
 	found := false
 	for _, r := range proj.Roles {
-		if r == domain.RoleTenantOwner {
+		if r.RoleName == domain.RoleTenantOwner {
 			found = true
 		}
 	}
@@ -239,10 +239,22 @@ func newTestGinContext(method, path string, rc *requestctx.RequestContext) (*htt
 	return w, c
 }
 
+// roleStrings extracts role name strings from the I-8 "roles" JSON array.
+// ADR-0009: roles is now []TenantRoleView (objects with role_id, role_name,
+// role_display_name, requires_mfa). Try the new object shape first; fall back
+// to a bare string in case the shape ever reverts.
 func roleStrings(roles []interface{}) []string {
-	out := make([]string, len(roles))
-	for i, r := range roles {
-		out[i], _ = r.(string)
+	out := make([]string, 0, len(roles))
+	for _, r := range roles {
+		switch v := r.(type) {
+		case map[string]interface{}:
+			// ADR-0009 shape: TenantRoleView object with "role_name" field.
+			if name, ok := v["role_name"].(string); ok {
+				out = append(out, name)
+			}
+		case string:
+			out = append(out, v)
+		}
 	}
 	return out
 }

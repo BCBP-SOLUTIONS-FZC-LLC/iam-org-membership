@@ -32,7 +32,7 @@ type tenantGetter interface {
 // and x-feature-flags, plus the tenant's slug, step-up window and locale.
 type SessionContext struct {
 	TenantID            uuid.UUID
-	Roles               []domain.TenantRoleCode
+	Roles               []domain.TenantRoleView
 	Departments         []domain.DeptMembershipView
 	Plan                domain.TenantPlan
 	FeatureFlags        []string
@@ -154,9 +154,9 @@ func sessionFeatureFlags(flags []string, readOnly bool) []string {
 // nonNilRoles and nonNilDepts turn a nil list into [] (never null on the
 // wire). Get clones the result, like sessionFeatureFlags, so the caller
 // never shares a backing array with the cached I-8 projection.
-func nonNilRoles(r []domain.TenantRoleCode) []domain.TenantRoleCode {
+func nonNilRoles(r []domain.TenantRoleView) []domain.TenantRoleView {
 	if r == nil {
-		return []domain.TenantRoleCode{}
+		return []domain.TenantRoleView{}
 	}
 	return r
 }

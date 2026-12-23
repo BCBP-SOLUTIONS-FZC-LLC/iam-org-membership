@@ -185,12 +185,14 @@ func TestPageItemsToResponse_EmptySliceReturnsEmptyNotNil(t *testing.T) {
 }
 
 func TestRolesToWire_ConvertsCodes(t *testing.T) {
+	id1 := uuid.New()
+	id2 := uuid.New()
 	rs := []domain.TenantRole{
-		{RoleCode: domain.RoleTenantOwner},
-		{RoleCode: domain.RoleTenantAdmin},
+		{RoleID: id1, RoleName: domain.RoleTenantOwner},
+		{RoleID: id2, RoleName: domain.RoleTenantAdmin},
 	}
 	got := rolesToWire(rs)
-	assert.Equal(t, []string{"tenant_owner", "tenant_admin"}, got)
+	assert.Equal(t, []string{id1.String(), id2.String()}, got)
 }
 
 func TestRolesToWire_EmptyIsEmptyNotNil(t *testing.T) {

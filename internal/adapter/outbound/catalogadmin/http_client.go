@@ -192,6 +192,66 @@ func (c *HTTPClient) Plans(ctx context.Context) ([]port.CatalogPlan, error) {
 	return plans, nil
 }
 
+// catalogRolesResponse mirrors catalog-admin-config's InternalRolesResponse DTO (CAT-I3).
+type catalogRolesResponse struct {
+	Roles []struct {
+		ID          string  `json:"id"`
+		TenantID    *string `json:"tenant_id,omitempty"`
+		Name        string  `json:"name"`
+		DisplayName string  `json:"display_name"`
+		RequiresMFA bool    `json:"requires_mfa"`
+		IsActive    bool    `json:"is_active"`
+	} `json:"roles"`
+}
+
+func (c *HTTPClient) Roles(ctx context.Context, tenantID uuid.UUID) ([]port.CatalogRole, error) {
+	const endpoint = "roles"
+	if c.baseURL == "" {
+		return nil, errors.New("catalogadmin: baseURL not configured — CATALOG_ADMIN_BASE_URL must be set")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.baseURL+"/api/v1/internal/roles?tenant_id="+tenantID.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	c.setInternalHeaders(req)
+
+	start := time.Now()
+	resp, err := c.client.Do(req)
+	metrics.ObserveDependencyCall(xsvcService, endpoint, time.Since(start).Seconds(), resp, err)
+	if err != nil {
+		metrics.IncDependencyError(xsvcService, endpoint, metrics.DependencyErrorReason(err))
+		c.warn("catalogadmin: Roles transport error", "error", err.Error())
+		return nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode >= 500 {
+			metrics.IncDependencyError(xsvcService, endpoint, metrics.HTTPStatusReason(resp.StatusCode))
+		}
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("catalogadmin: Roles returned %d: %s", resp.StatusCode, string(msg))
+	}
+	var out catalogRolesResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return nil, err
+	}
+	roles := make([]port.CatalogRole, len(out.Roles))
+	for i, r := range out.Roles {
+		roleID, _ := uuid.Parse(r.ID)
+		var tid *uuid.UUID
+		if r.TenantID != nil {
+			parsed, _ := uuid.Parse(*r.TenantID)
+			tid = &parsed
+		}
+		roles[i] = port.CatalogRole{
+			ID: roleID, TenantID: tid, Name: r.Name,
+			DisplayName: r.DisplayName, RequiresMFA: r.RequiresMFA, IsActive: r.IsActive,
+		}
+	}
+	return roles, nil
+}
+
 // setInternalHeaders authenticates as the reserved iam-system principal
 // (RLS-5/IAPI-2-equivalent on the catalog-admin-config side). That
 // service has no tenant concept, but its identity-bridge middleware still

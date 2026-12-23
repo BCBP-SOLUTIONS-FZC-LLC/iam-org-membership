@@ -135,9 +135,7 @@ func (h *OperatorHandler) ReassignOwner(c *gin.Context) {
 		return
 	}
 	roles := make([]string, len(roleCodes))
-	for i, code := range roleCodes {
-		roles[i] = string(code)
-	}
+	copy(roles, roleCodes)
 	c.JSON(http.StatusOK, OperatorReassignOwnerResponse{
 		TenantID:       tr.TenantID,
 		UserID:         tr.UserID,

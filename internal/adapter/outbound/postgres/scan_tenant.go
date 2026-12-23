@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
-	"github.com/jackc/pgx/v5"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 )
 
 // scanTenant reads the tenantSelectColumns projection into a domain.Tenant.
 // FeatureFlags is a jsonb column deserialised into a map[string]any.
-func scanTenant(row pgx.Row) (*domain.Tenant, error) {
+func scanTenant(row pgcommon.Row) (*domain.Tenant, error) {
 	var t domain.Tenant
 	var featureFlagsJSON []byte
 	var plan, status, realmType, residencyMode string

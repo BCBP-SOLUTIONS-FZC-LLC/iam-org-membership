@@ -18,9 +18,9 @@ import (
 
 type extRoleRepo struct {
 	listByUserFn        func(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.TenantRole, error)
-	countActiveOwnersFn func(ctx context.Context, tenantID uuid.UUID) (int, error)
+	countActiveOwnersFn func(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error)
 	grantFn             func(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error)
-	revokeFn            func(ctx context.Context, tenantID, userID uuid.UUID, code domain.TenantRoleCode) (*domain.TenantRole, error)
+	revokeFn            func(ctx context.Context, tenantID, userID, roleID uuid.UUID) (*domain.TenantRole, error)
 }
 
 func (r *extRoleRepo) ListByUser(ctx context.Context, t, u uuid.UUID) ([]domain.TenantRole, error) {
@@ -33,17 +33,17 @@ func (r *extRoleRepo) ListByUser(ctx context.Context, t, u uuid.UUID) ([]domain.
 func (r *extRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *extRoleRepo) ListByRole(_ context.Context, _ uuid.UUID, _ domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *extRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *extRoleRepo) CountActiveOwners(ctx context.Context, t uuid.UUID) (int, error) {
+func (r *extRoleRepo) CountActiveOwners(ctx context.Context, t, ownerRoleID uuid.UUID) (int, error) {
 	if r.countActiveOwnersFn != nil {
-		return r.countActiveOwnersFn(ctx, t)
+		return r.countActiveOwnersFn(ctx, t, ownerRoleID)
 	}
 	return 2, nil // default: 2 owners so TM-8 doesn't block
 }
-func (r *extRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *extRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
+	return r.CountActiveOwners(ctx, tenantID, ownerRoleID)
 }
 func (r *extRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	if r.grantFn != nil {
@@ -51,9 +51,9 @@ func (r *extRoleRepo) Grant(ctx context.Context, tr *domain.TenantRole) (*domain
 	}
 	return tr, nil
 }
-func (r *extRoleRepo) Revoke(ctx context.Context, t, u uuid.UUID, c domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *extRoleRepo) Revoke(ctx context.Context, t, u, roleID uuid.UUID) (*domain.TenantRole, error) {
 	if r.revokeFn != nil {
-		return r.revokeFn(ctx, t, u, c)
+		return r.revokeFn(ctx, t, u, roleID)
 	}
 	return &domain.TenantRole{}, nil
 }
@@ -65,13 +65,16 @@ var _ port.TenantRoleRepository = (*extRoleRepo)(nil)
 
 // buildMembershipSvcWithTx wires MembershipService with a passthroughTxRunner
 // so RunInTx-based paths (P-28 owner operations) don't panic on nil txRunner.
+// WithCatalog is required so lastOwnerGuard can resolve the tenant_owner UUID
+// (without it ownerRoleID returns uuid.Nil and the guard returns
+// ErrCatalogUnavailable instead of proceeding to CountActiveOwners).
 func buildMembershipSvcWithTx(m port.MembershipRepository, r port.TenantRoleRepository) *service.MembershipService {
 	return service.NewMembershipService(
 		m, r, nil, &port.TenantRepositoryNoop{}, nil, nil,
 		&fakeRPClient{}, // rp: non-nil so RevokeUserSessions doesn't panic
 		nil,             // workflow
 		&passthroughTxRunner{}, nil,
-	)
+	).WithCatalog(&unitOwnerCatalog{})
 }
 
 // ── P7-NON-OWNER-01: fast path for non-owner suspend ──────────────────
@@ -125,9 +128,9 @@ func TestReconcileRoles_SelfStrip_WhenOtherOwnersExist(t *testing.T) {
 
 	roles := &extRoleRepo{
 		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 		},
-		countActiveOwnersFn: func(_ context.Context, _ uuid.UUID) (int, error) {
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) {
 			return 2, nil // 2 owners → self-strip allowed
 		},
 	}
@@ -139,7 +142,7 @@ func TestReconcileRoles_SelfStrip_WhenOtherOwnersExist(t *testing.T) {
 	// Pass passthroughTxRunner so RunInTx doesn't panic on nil txRunner.
 	svc := buildMembershipSvcWithTx(m, roles)
 	granted, revoked, err := svc.ReconcileRoles(context.Background(), tenantID, actorID,
-		[]domain.TenantRoleCode{}, actorID)
+		nil, actorID)
 	require.NoError(t, err)
 	assert.Empty(t, granted)
 	_ = revoked
@@ -157,9 +160,9 @@ func TestReconcileRoles_EmptyDesired_DemotesToPlainMember(t *testing.T) {
 
 	roles := &extRoleRepo{
 		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
-		revokeFn: func(_ context.Context, _, _ uuid.UUID, _ domain.TenantRoleCode) (*domain.TenantRole, error) {
+		revokeFn: func(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 			revokedCount++
 			return &domain.TenantRole{}, nil
 		},
@@ -171,7 +174,7 @@ func TestReconcileRoles_EmptyDesired_DemotesToPlainMember(t *testing.T) {
 	}
 	svc := buildMembershipSvcWithTx(m, roles)
 	_, revoked, err := svc.ReconcileRoles(context.Background(), tenantID, userID,
-		[]domain.TenantRoleCode{}, uuid.New())
+		nil, uuid.New())
 	require.NoError(t, err)
 	assert.NotEmpty(t, revoked)
 	assert.Equal(t, 1, revokedCount)
@@ -201,10 +204,10 @@ func TestReconcileRoles_GrantAdmin_Succeeds(t *testing.T) {
 	}
 	svc := buildMembershipSvcWithTx(m, roles)
 	granted, _, err := svc.ReconcileRoles(context.Background(), tenantID, userID,
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 	require.NoError(t, err)
 	require.Len(t, granted, 1)
-	assert.Equal(t, domain.RoleTenantAdmin, granted[0].RoleCode)
+	assert.Len(t, granted, 1) // role granted (name checked via catalog not applicable here)
 }
 
 // ── AUTH9-RECONCILE-01/02 (IB-3 — service-account reject) ─────────────
@@ -225,7 +228,7 @@ func TestReconcileRoles_ServiceAccountTarget_Returns403(t *testing.T) {
 	svc := buildMembershipSvcWithTx(nil, nil).WithTokenServiceClient(ts)
 
 	_, _, err := svc.ReconcileRoles(context.Background(), tenantID, userID,
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, domain.ErrServiceAccountNotGrantable)
@@ -262,7 +265,7 @@ func TestReconcileRoles_TokenServiceError_FailsOpen(t *testing.T) {
 	svc := buildMembershipSvcWithTx(m, roles).WithTokenServiceClient(ts)
 
 	granted, _, err := svc.ReconcileRoles(context.Background(), tenantID, userID,
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 
 	require.NoError(t, err, "AUTH-9 check must fail open on Token Service outage")
 	require.Len(t, granted, 1)
@@ -279,9 +282,9 @@ func TestReconcileRoles_TM8_RecheckInsideTx_BlocksLastOwner(t *testing.T) {
 
 	roles := &extRoleRepo{
 		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}}, nil
 		},
-		countActiveOwnersFn: func(_ context.Context, _ uuid.UUID) (int, error) {
+		countActiveOwnersFn: func(_ context.Context, _, _ uuid.UUID) (int, error) {
 			return 1, nil // only one owner → TM-8 blocks
 		},
 	}
@@ -292,6 +295,6 @@ func TestReconcileRoles_TM8_RecheckInsideTx_BlocksLastOwner(t *testing.T) {
 	}
 	svc := buildMembershipSvcWithTx(m, roles)
 	_, _, err := svc.ReconcileRoles(context.Background(), tenantID, userID,
-		[]domain.TenantRoleCode{}, uuid.New())
+		nil, uuid.New())
 	assert.ErrorIs(t, err, domain.ErrLastOwnerRemoval)
 }

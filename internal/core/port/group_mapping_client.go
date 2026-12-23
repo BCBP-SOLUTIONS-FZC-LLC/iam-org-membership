@@ -46,8 +46,10 @@ type ResolvedDeptRoleMapping struct {
 	RoleCode          domain.DeptRole
 }
 
-// ResolvedTenantRoleMapping mirrors GM-I1's tenant_role_mappings[] entries.
+// ResolvedTenantRoleMapping mirrors GM-I1's tenant_role_mappings[] entries
+// (ADR-0009: role_code string → role_id uuid + role_name string).
 type ResolvedTenantRoleMapping struct {
 	KeycloakGroupName string
-	RoleCode          domain.TenantRoleCode
+	RoleID            uuid.UUID // Catalog role UUID (member excluded — GTRM-6)
+	RoleName          string    // resolved role name from Catalog
 }

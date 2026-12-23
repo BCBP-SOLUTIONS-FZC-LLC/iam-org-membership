@@ -141,7 +141,7 @@ func TestAuthZService_SetCached_ValidProj_WritesToCache(t *testing.T) {
 		UserID:   userID,
 		TenantID: tenantID,
 		Status:   domain.MembershipActive,
-		Roles:    []domain.TenantRoleCode{domain.RoleMember},
+		Roles:    []domain.TenantRoleView{{RoleName: domain.RoleMember}},
 	}
 
 	svc.setCached(context.Background(), proj, map[domain.TenantPlan]string{})

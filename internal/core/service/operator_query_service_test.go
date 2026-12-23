@@ -171,7 +171,7 @@ func TestOperatorQuery_GetFeatureFlags(t *testing.T) {
 
 func TestOperatorQuery_ListActiveMembers_SkipsSuspendedAndAddsRoles(t *testing.T) {
 	rows := oqRows(domain.MembershipActive, domain.MembershipSuspended, domain.MembershipActive)
-	roles := &oqRoles{granted: []domain.TenantRole{{UserID: rows[2].UserID, RoleCode: domain.RoleTenantAdmin}}}
+	roles := &oqRoles{granted: []domain.TenantRole{{UserID: rows[2].UserID, RoleName: domain.RoleTenantAdmin}}}
 	s := oqSvc(nil, &oqTenants{tenant: &domain.Tenant{}}, &oqMembers{rows: rows}, roles)
 
 	page, err := s.ListActiveMembers(context.Background(), uuid.New(), nil, 10)

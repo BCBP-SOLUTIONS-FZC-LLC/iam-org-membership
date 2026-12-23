@@ -30,6 +30,8 @@ type OperatorService struct {
 	memBs    port.MembershipRepository
 	cache    port.Cache
 	txRunner port.TxRunner
+	catalog  port.RoleCatalogReader // ADR-0009 — optional (fail if nil on ReassignOwner)
+	log      port.SlogStyleLogger   // optional — see WithLogger
 }
 
 func NewOperatorService(
@@ -41,6 +43,35 @@ func NewOperatorService(
 		tenants:  tenants,
 		tenRoles: roles, memBs: memberships, cache: cache, txRunner: txRunner,
 	}
+}
+
+// WithLogger injects the shared gincommon Zap logger (optional, no-op when nil).
+func (s *OperatorService) WithLogger(log port.Logger) *OperatorService {
+	s.log = port.NewSlogStyleLogger(log)
+	return s
+}
+
+// WithCatalog injects the RoleCatalogReader so ReassignOwner can resolve
+// the tenant_owner role UUID (ADR-0009). Without it, ReassignOwner returns
+// ErrCatalogUnavailable rather than storing uuid.Nil as the role_id.
+func (s *OperatorService) WithCatalog(c port.RoleCatalogReader) *OperatorService {
+	s.catalog = c
+	return s
+}
+
+func (s *OperatorService) ownerRoleID(ctx context.Context, tenantID uuid.UUID) uuid.UUID {
+	if s.catalog == nil {
+		s.log.WarnContext(ctx, "operator: RoleCatalogReader not configured — tenant_owner role UUID cannot be resolved; ReassignOwner will fail",
+			"tenant_id", tenantID)
+		return uuid.Nil
+	}
+	r, err := s.catalog.FindRoleByName(ctx, tenantID, domain.RoleTenantOwner)
+	if err != nil || r == nil {
+		s.log.WarnContext(ctx, "operator: catalog unavailable — tenant_owner role UUID cannot be resolved; ReassignOwner will return ErrCatalogUnavailable",
+			"tenant_id", tenantID, "error_or_nil", err)
+		return uuid.Nil
+	}
+	return r.ID
 }
 
 // ── O-4 Feature flags on a tenant ──────────────────────────────────────
@@ -278,6 +309,12 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 	if err != nil || mem.Status != domain.MembershipActive {
 		return nil, domain.NewError(domain.ErrInvalidOwnerCandidate, "new owner is not an active member")
 	}
+	// Resolve tenant_owner UUID before the tx — mandatory, cannot store uuid.Nil.
+	ownerRoleID := s.ownerRoleID(ctx, tenantID)
+	if ownerRoleID == uuid.Nil {
+		return nil, domain.NewError(domain.ErrCatalogUnavailable,
+			"cannot reassign owner: tenant_owner role UUID unavailable from Catalog (CAT-I3 unreachable)")
+	}
 	// Grant tenant_owner, clear ownerless_since, and emit TenantRoleGranted
 	// in one tx via the TxRunner (which injects an EventPublisher into ctx
 	// so outbox events land atomically per CONS-1). LLD §5.4 O-7 step 5
@@ -286,7 +323,7 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 	err = s.txRunner.RunInTx(ctx, func(txCtx context.Context) error {
 		granted, gerr := s.tenRoles.Grant(txCtx, &domain.TenantRole{
 			TenantID: tenantID, UserID: newOwnerUserID,
-			TenantMembershipID: mem.ID, RoleCode: domain.RoleTenantOwner, GrantedBy: actorID,
+			TenantMembershipID: mem.ID, RoleID: ownerRoleID, RoleName: domain.RoleTenantOwner, GrantedBy: actorID,
 		})
 		if gerr != nil {
 			return gerr
@@ -302,7 +339,7 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 				Subject: newOwnerUserID.String(), Actor: actorID.String(),
 				Data: domain.TenantRoleGrantedPayload{
 					UserID: newOwnerUserID, TenantID: tenantID,
-					RoleCode: domain.RoleTenantOwner, ActorID: actorID,
+					RoleID: ownerRoleID, RoleName: domain.RoleTenantOwner, ActorID: actorID,
 				},
 			}); err != nil {
 				return err
@@ -326,14 +363,30 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 // (LLD §5.4 O-7 response: `roles: ["tenant_owner", …]` — the full set, not
 // just the role this call granted, since the promoted user may already
 // have held other elevated roles).
+// ADR-0009: role_code column was dropped; RoleName is always "" from the DB
+// scan. Resolve names from the catalog when available, same approach as
+// MembershipService.resolveRoleNames.
 func (s *OperatorService) ActiveRoleCodes(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.TenantRoleCode, error) {
 	roles, err := s.tenRoles.ListByUser(ctx, tenantID, userID)
 	if err != nil {
 		return nil, err
 	}
+	// Build a UUID→name map from catalog (fail-open: empty map on outage).
+	nameByID := map[uuid.UUID]string{}
+	if s.catalog != nil {
+		if catalogRoles, cerr := s.catalog.Roles(ctx, tenantID); cerr == nil {
+			for _, cr := range catalogRoles {
+				nameByID[cr.ID] = cr.Name
+			}
+		}
+	}
 	codes := make([]domain.TenantRoleCode, len(roles))
 	for i, r := range roles {
-		codes[i] = r.RoleCode
+		if name, ok := nameByID[r.RoleID]; ok && r.RoleName == "" {
+			codes[i] = name
+		} else {
+			codes[i] = r.RoleName
+		}
 	}
 	return codes, nil
 }

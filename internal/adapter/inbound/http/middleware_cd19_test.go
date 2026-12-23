@@ -329,6 +329,7 @@ func TestRequireInternalCaller_OtherPrincipals_NotAdmittedByNotificationList(t *
 func TestNotificationSystemAllowedRoutes_StableKeys(t *testing.T) {
 	want := []string{
 		"GET /api/v1/internal/tenants/:id/members",
+		"GET /api/v1/internal/tenants/:id/roles/:role_id/members", // ADR-0009 — list members by Catalog role UUID
 		"GET /api/v1/internal/tenants/:id/plan-context",
 		"GET /api/v1/internal/tenants/:id/locale",
 		"GET /api/v1/internal/users/:id/memberships",

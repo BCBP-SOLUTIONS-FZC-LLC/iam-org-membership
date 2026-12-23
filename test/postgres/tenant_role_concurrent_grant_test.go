@@ -9,13 +9,11 @@ package postgres_test
 
 import (
 	"context"
-	"sync"
-	"testing"
-
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"sync"
+	"testing"
 )
 
 func TestCONC01_ConcurrentIdenticalReconcile_OneRowOneEvent(t *testing.T) {
@@ -39,7 +37,7 @@ func TestCONC01_ConcurrentIdenticalReconcile_OneRowOneEvent(t *testing.T) {
 				defer wg.Done()
 				<-start
 				_, _, errs[g] = fx.Membership.ReconcileRoles(withSystemAndTenant(ctx, tenantID), tenantID, member,
-					[]domain.TenantRoleCode{domain.RoleTenantAdmin}, ownerID)
+					[]uuid.UUID{pgOwnerRoleID}, ownerID)
 			}(g)
 		}
 		close(start)
@@ -51,8 +49,8 @@ func TestCONC01_ConcurrentIdenticalReconcile_OneRowOneEvent(t *testing.T) {
 		var rows, events int
 		require.NoError(t, fx.rawPool.QueryRow(ctx, `
 			SELECT count(*) FROM tenant_roles
-			WHERE tenant_id = $1 AND user_id = $2 AND role_code = 'tenant_admin' AND deleted_at IS NULL`,
-			tenantID, member).Scan(&rows))
+			WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3 AND deleted_at IS NULL`,
+			tenantID, member, pgOwnerRoleID).Scan(&rows))
 		require.NoError(t, fx.rawPool.QueryRow(ctx, `
 			SELECT count(*) FROM outbox_events WHERE tenant_id = $1 AND event_type = 'TenantRoleGranted'`,
 			tenantID.String()).Scan(&events))

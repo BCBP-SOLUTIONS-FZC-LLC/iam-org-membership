@@ -175,19 +175,18 @@ type RealmIDPReader interface {
 
 // CatalogAdminClient is the outbound HTTP client for the Catalog / Admin
 // Config Service (catalog-admin-config), which owns the global
-// departments/plans catalogs as of ADR-0007 Wave 1. Read-only, mesh-only
-// bulk endpoints (CAT-I1/CAT-I2) — this is the migration-runbook Phase 2
-// "cut over reads" seam. Unlike the other outbound clients in this file,
-// an unconfigured base URL is NOT a fail-open condition: fabricating
-// department/plan data would be worse than erroring, so both methods
-// return an error when the client isn't configured. Callers get
-// resilience from service.CatalogService's cache + stale-if-error layer,
-// not from this client silently inventing a safe default.
+// departments/plans/roles catalogs. Read-only, mesh-only bulk endpoints
+// (CAT-I1/CAT-I2/CAT-I3). An unconfigured base URL is NOT fail-open —
+// fabricating catalog data is worse than erroring. Resilience comes from
+// service.CatalogService's cache + stale-if-error layer.
 type CatalogAdminClient interface {
-	// Departments returns the full global department catalog (LLD §7.1).
+	// Departments returns the full global department catalog (CAT-I1).
 	Departments(ctx context.Context) ([]CatalogDepartment, error)
-	// Plans returns the full three-tier plan catalog (LLD §7.2).
+	// Plans returns the full three-tier plan catalog (CAT-I2).
 	Plans(ctx context.Context) ([]CatalogPlan, error)
+	// Roles returns all roles visible to tenantID: platform defaults plus
+	// tenant custom roles (CAT-I3, ADR-0009 Option C).
+	Roles(ctx context.Context, tenantID uuid.UUID) ([]CatalogRole, error)
 }
 
 // CatalogDepartment mirrors catalog-admin-config's wire shape for a
@@ -213,4 +212,15 @@ type CatalogPlan struct {
 	CustomBranding        string
 	FeatureSet            map[string]any
 	RecordVersion         int64
+}
+
+// CatalogRole mirrors catalog-admin-config's wire shape for a single role
+// row from CAT-I3 (ADR-0009 Option C). TenantID is nil for platform defaults.
+type CatalogRole struct {
+	ID          uuid.UUID
+	TenantID    *uuid.UUID
+	Name        string
+	DisplayName string
+	RequiresMFA bool
+	IsActive    bool
 }

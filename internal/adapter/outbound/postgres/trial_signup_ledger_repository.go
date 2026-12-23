@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // TrialSignupLedgerRepository operates on trial_signup_ledger (CR-4).
@@ -27,7 +26,7 @@ func NewTrialSignupLedgerRepository(pool *pgcommon.Pool) *TrialSignupLedgerRepos
 // ExistsEmailHash returns true when email_hash is already in the ledger.
 func (r *TrialSignupLedgerRepository) ExistsEmailHash(ctx context.Context, emailHash string) (bool, error) {
 	var exists bool
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx,
 			`SELECT EXISTS(SELECT 1 FROM trial_signup_ledger WHERE email_hash = $1)`,
 			emailHash)
@@ -42,7 +41,7 @@ func (r *TrialSignupLedgerRepository) ExistsEmailHash(ctx context.Context, email
 // second sees the first's tenant_id once it commits.
 func (r *TrialSignupLedgerRepository) ClaimEmailHash(ctx context.Context, emailHash string, tenantID uuid.UUID) error {
 	var holder *uuid.UUID
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx,
 			`INSERT INTO trial_signup_ledger (email_hash, tenant_id) VALUES ($1, $2)
 			 ON CONFLICT (email_hash) DO UPDATE SET tenant_id = trial_signup_ledger.tenant_id
@@ -61,7 +60,7 @@ func (r *TrialSignupLedgerRepository) ClaimEmailHash(ctx context.Context, emailH
 // PruneCreatedBefore deletes up to limit ledger rows older than cutoff.
 func (r *TrialSignupLedgerRepository) PruneCreatedBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
 	var n int64
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`DELETE FROM trial_signup_ledger WHERE email_hash IN (
 			     SELECT email_hash FROM trial_signup_ledger WHERE created_at < $1

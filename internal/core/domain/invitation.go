@@ -24,7 +24,7 @@ type PendingInvitation struct {
 	TenantID            uuid.UUID
 	Email               string // citext in DB (case-insensitive)
 	FullName            string
-	InitialTenantRoles  []TenantRoleCode
+	InitialTenantRoles  []uuid.UUID             // Catalog role UUIDs (ADR-0009)
 	InitialDeptMappings []InvitationDeptMapping // stored as JSONB
 	InvitedBy           uuid.UUID               // Keycloak sub of inviting admin
 	KeycloakUserID      *uuid.UUID              // set post-RP-CreateInvitedUser

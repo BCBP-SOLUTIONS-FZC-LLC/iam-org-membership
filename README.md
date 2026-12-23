@@ -3,7 +3,7 @@
 The Org & Membership (Core) Service — the **organizational/business system of record** in the IAM subsystem. It owns tenants (plan, subscription lifecycle, trial/cancellation/suspension timers, MFA freshness), department activation, tenant memberships and elevated tenant-level roles, department-level role grants, the two-step invite→accept staging flow, and per-tenant feature-flag overrides. It is the hot-path source of truth AuthZ Enrichment reads on every authenticated request via I-8.
 
 **Repository:** `github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership`
-**Module:** Go 1.26.11 · private module · deployed as three binaries from one image (`cmd/server`, `cmd/reconciler`, `cmd/migrate`)
+**Module:** Go 1.26.10 (toolchain go1.27.5) · private module · deployed as three binaries from one image (`cmd/server`, `cmd/reconciler`, `cmd/migrate`)
 **Design:** Refines the IAM HLD (`IAM HLD v1.41`, §5.6); LLD **v2.75** (`docs/lld/iam-lld-org-membership-service.md`) — where LLD and HLD disagree, HLD is authoritative. This repo is post-decomposition: departments/plans catalog ownership moved to Catalog / Admin Config Service, SAML group→dept/role mapping moved to Group Mapping / JIT Config Service, tender ACL overlays moved to Tender ACL Service, and delegation grants + OOO coordination moved to Delegation Service (ADR-0007 + ADR-0008) — this repo is what's left after all four extractions.
 
 ---
@@ -15,7 +15,7 @@ The Org & Membership (Core) Service — the **organizational/business system of 
 | `tenants` — plan (ENUM), subscription status, trial metadata, realm identity/type/shard, MFA freshness, locale, `local_accounts_enabled`, licensed seats, ownerless/overage/realm-sync markers, `suspension_source` (`billing_lapse`\|`operator`) | Credentials, MFA enforcement, JWT issuance (Keycloak) |
 | `tenant_departments` — per-tenant activation junction only | The global department catalog itself (Catalog / Admin Config Service) |
 | `tenant_memberships` — lifecycle only, no role data | Display identity, signature, OOO presentation flag (User Profile) |
-| `tenant_roles` — `tenant_owner`/`tenant_admin`/`tender_admin` only; `member` derived at read time, never persisted (TR-7) | Plan entitlement catalog (Catalog / Admin Config Service) |
+| `tenant_roles` — elevated role grants (role UUID from Catalog, ADR-0009); `member` derived at read time, never persisted (TR-7) | Plan entitlement catalog (Catalog / Admin Config Service) |
 | `dept_memberships` — user↔department↔role-level; `dept_role_labels` (tenant-customizable display labels) | Group→dept/role JIT mapping tables (Group Mapping / JIT Config Service) |
 | `pending_invitations` — two-step invite→accept staging (the one PII exception: email + full name until acceptance) | Tender ACL overlay `tender_acl_entries` (Tender ACL Service) |
 | `tenants.plan`/`tenants.feature_flags` — per-tenant delta only; effective set = `planDefaults(plan) ∪ feature_flags` at read time | Delegation record/lifecycle/policy/events `delegations` (Delegation Service) |
@@ -45,7 +45,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 
 ## API overview
 
-**49 active endpoints** across four route prefixes (`/api/v1/*` — including the caller-self `/api/v1/me/*` — `/api/v1/internal/*`, `/api/v1/operator/*`, `/api/v1/public/*`). Source of truth: `internal/adapter/inbound/http/router.go`; the generated REST contract is `docs/swagger/swagger.yaml` (`make swag`), not hand-authored. Retired route IDs (below) are fully unregistered — not `410 Gone` — and never reused.
+**50 active endpoints** across four route prefixes (`/api/v1/*` — including the caller-self `/api/v1/me/*` — `/api/v1/internal/*`, `/api/v1/operator/*`, `/api/v1/public/*`). Source of truth: `internal/adapter/inbound/http/router.go`; the generated REST contract is `docs/swagger/swagger.yaml` (`make swag`), not hand-authored. Retired route IDs (below) are fully unregistered — not `410 Gone` — and never reused.
 
 **Middleware chain:** a 1 MB body cap, then `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`) and `NormalizeAuthErrors` (adds this service's `code` — `missing_identity_headers`/`ambiguous_identity_headers`/`invalid_request_context` — to gincommon's own 401/400 bodies) on every route; the protected `/api/v1` group adds `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → `GUCBridgeMiddleware` (binds `app.tenant_id` transaction-locally, RLS-6) → `RequireJSONContentType`. The service trusts gateway-injected headers (`x-user-id`, `x-tenant-id`, `x-tenant-roles`) under mesh mTLS — no JWT parsing.
 
@@ -99,7 +99,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 | I-17 | `GET /tenants/:id/plan-context` | Entitlements Service | Tenant plan context — `{plan, status, licensed_seats, feature_flags, residency_mode, record_version}` + `trial_ends_at` (trial only, omitted otherwise) from `om:tenant` cache; `feature_flags[]` is the per-tenant O-4 override delta, merged by commercial-entitlements with plan baseline for the effective set (CD-13) |
 | I-18 | `GET /tenants/:id/plan-change-check?target_plan=` | Billing Service | Pre-flight check for a plan change — `{allowed, blockers[]}`, current blocker: `sso_configured` (CD-20) |
 | I-19 | `GET /tenants/:id/members/:user_id/eligibility?department_id=&required_level=` | Workflow Services | Assignee eligibility — `{eligible, reason, role_level}`; active member, department active, level ≥ required (preparator < reviewer < approver); uncached |
-| I-21 | `GET /api/v1/internal/tenants/:id/members?tenant_role=&department_id=&status=active&cursor=&limit=` | Notification Router (`notification-system`, LLD rev 2.74) | Active member `user_id`s by tenant role (`tenant_owner`/`tenant_admin`/`tender_admin`) or department, or all; at most one filter (both → 400); `{items:[{user_id}], next_cursor?}`; cached 60 s as the whole roster (`om:roster:{tenant}`) |
+| I-21 | `GET /api/v1/internal/tenants/:id/members?role_id=<uuid>&department_id=&status=active&cursor=&limit=` | Notification Router (`notification-system`, LLD rev 2.74) | Active member `user_id`s by tenant role (`tenant_owner`/`tenant_admin`/`tender_admin`) or department, or all; at most one filter (both → 400); `{items:[{user_id}], next_cursor?}`; cached 60 s as the whole roster (`om:roster:{tenant}`) |
 | I-20 | `GET /api/v1/internal/tenants/:id/departments` | Tender Service | List **active** departments for a tenant — service-to-service department-name lookup for workflow node assignment (Tender HLD §14.1). Active-only filter applied server-side; uncached; path `:id` bound as the RLS tenant via `BindPathTenant`. `iam-system` only. Metric: `iam_org_membership_department_list_total{result}`. |
 | CR-4 | `POST /trial-eligibility` | Signup BFF | Pre-signup email-hash gate — checks whether the HMAC-SHA256 hex of the owner's lower-cased email has already been used for a trial (`trial_signup_ledger`). `200` eligible; `409 TRIAL_ALREADY_USED` already used. No path tenant (pre-tenant). |
 
@@ -331,7 +331,7 @@ The 4 business-metric gauges (`iam_org_membership_tenant_ownerless`, `iam_org_me
 
 ### Prerequisites
 
-- Go 1.26.11+
+- Go 1.26.10 (toolchain go1.27.5)+
 - Docker (Postgres, PgBouncer, Valkey, floci — `make docker-up`)
 - `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` (`GONOSUMDB` too) and an SSH key registered with the BCBP org
 

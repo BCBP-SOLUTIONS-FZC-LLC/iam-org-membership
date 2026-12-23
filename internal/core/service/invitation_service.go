@@ -32,7 +32,8 @@ type InvitationService struct {
 	deptMems           port.DeptMembershipRepository
 	tenants            port.TenantRepository
 	rp                 port.RealmProvisionerClient
-	tokenService       port.TokenServiceClient // AUTH-9 defense-in-depth — optional, see WithTokenServiceClient
+	tokenService       port.TokenServiceClient // AUTH-9 defense-in-depth — optional
+	catalog            port.RoleCatalogReader  // ADR-0009 role validation — optional (fail-open)
 	cache              port.Cache
 	txRunner           port.TxRunner
 	logger             port.SlogStyleLogger
@@ -73,6 +74,13 @@ func NewInvitationService(
 // is safe because the primary guarantee is structural (composite FK bar).
 func (s *InvitationService) WithTokenServiceClient(c port.TokenServiceClient) *InvitationService {
 	s.tokenService = c
+	return s
+}
+
+// WithCatalog injects the RoleCatalogReader for ADR-0009 role validation on
+// invitation create. Optional — without it, role validation is skipped (fail-open).
+func (s *InvitationService) WithCatalog(c port.RoleCatalogReader) *InvitationService {
+	s.catalog = c
 	return s
 }
 
@@ -177,15 +185,37 @@ func (s *InvitationService) invite(ctx context.Context, tenantID uuid.UUID, req 
 	if utf8.RuneCountInString(req.FullName) > 512 {
 		return nil, domain.NewError(domain.ErrValidation, "full_name must not exceed 512 characters")
 	}
-	for _, r := range req.InitialTenantRoles {
-		if !r.IsElevated() {
-			return nil, domain.NewError(domain.ErrValidation, "initial role must be elevated (not 'member')").
-				WithDetails(map[string]any{"code": "invalid_role"})
+	// Validate initial roles against catalog; resolve names for admin-role guard.
+	// When catalog is configured AND initial roles are requested, we must resolve
+	// them now — fail-closed rather than storing uuid.Nil on catalog outage, which
+	// would cause silent role-loss on acceptance (Finding #7, invariant review).
+	var initialRoleNames []string
+	var initialRoleMap map[uuid.UUID]domain.CatalogRole
+	if s.catalog != nil && len(req.InitialTenantRoles) > 0 {
+		initialRoleMap = map[uuid.UUID]domain.CatalogRole{}
+		catalogRoles, cerr := s.catalog.Roles(ctx, tenantID)
+		if cerr != nil {
+			return nil, domain.NewError(domain.ErrCatalogUnavailable,
+				"cannot validate initial roles: Catalog unavailable — retry after Catalog recovers")
+		}
+		for _, cr := range catalogRoles {
+			initialRoleMap[cr.ID] = cr
+		}
+		for _, roleID := range req.InitialTenantRoles {
+			cr, known := initialRoleMap[roleID]
+			if !known || !cr.IsActive {
+				return nil, domain.NewError(domain.ErrInvalidRole, "initial role not found or inactive").
+					WithDetails(map[string]any{"code": "invalid_role", "role_id": roleID})
+			}
+			if cr.Name == domain.RoleMember {
+				return nil, domain.NewError(domain.ErrInvalidRole, "member cannot be assigned; it is derived").
+					WithDetails(map[string]any{"code": "invalid_role"})
+			}
+			initialRoleNames = append(initialRoleNames, cr.Name)
 		}
 	}
-	// HLD §6.4 / web-shell OM-6: inviting someone straight into
-	// tenant_owner or tenant_admin is a grant, so it is owner-only too.
-	if err := requireOwnerForAdminRoles(ctx, req.InitialTenantRoles); err != nil {
+	// HLD §6.4: inviting straight into tenant_owner/tenant_admin is owner-only.
+	if err := requireOwnerForAdminRoles(ctx, initialRoleNames); err != nil {
 		return nil, err
 	}
 
@@ -269,11 +299,18 @@ func (s *InvitationService) invite(ctx context.Context, tenantID uuid.UUID, req 
 	// §8.2.2 step 3, RP-5 applies this list verbatim).
 	requiredActions := []string{port.RequiredActionVerifyEmail, port.RequiredActionUpdatePassword}
 	needsTOTP := false
-	for _, r := range req.InitialTenantRoles {
-		if r == domain.RoleTenantAdmin || r == domain.RoleTenantOwner {
-			needsTOTP = true
-			break
+	if initialRoleMap != nil {
+		// Catalog available: use RequiresMFA flag from each role.
+		for _, roleID := range req.InitialTenantRoles {
+			if cr, ok := initialRoleMap[roleID]; ok && cr.RequiresMFA {
+				needsTOTP = true
+				break
+			}
 		}
+	} else if len(req.InitialTenantRoles) > 0 {
+		// Catalog unavailable: add TOTP conservatively whenever any initial role
+		// is set (better to require MFA unnecessarily than to skip it for admin roles).
+		needsTOTP = true
 	}
 	if !needsTOTP {
 		for _, m := range req.InitialDeptMappings {
@@ -630,14 +667,14 @@ func (s *InvitationService) addFromRegister(ctx context.Context, tenantID, userI
 			if inviterOut != nil {
 				*inviterOut = pending.InvitedBy
 			}
-			// Apply queued initial tenant roles.
-			for _, code := range pending.InitialTenantRoles {
-				if !code.IsElevated() {
-					continue // TR-7: member is derived
+			// Apply queued initial tenant roles (ADR-0009: stored as UUID[]).
+			for _, roleID := range pending.InitialTenantRoles {
+				if roleID == uuid.Nil {
+					continue // skip zero entries (TR-7: member UUID never stored here)
 				}
 				tr, gerr := s.roles.Grant(txCtx, &domain.TenantRole{
 					TenantID: tenantID, UserID: userID,
-					TenantMembershipID: mem.ID, RoleCode: code, GrantedBy: pending.InvitedBy,
+					TenantMembershipID: mem.ID, RoleID: roleID, GrantedBy: pending.InvitedBy,
 				})
 				if gerr != nil {
 					return gerr
@@ -647,7 +684,7 @@ func (s *InvitationService) addFromRegister(ctx context.Context, tenantID, userI
 						Type: domain.EventTenantRoleGranted, TenantID: tenantID,
 						Subject: userID.String(), Actor: pending.InvitedBy.String(),
 						Data: domain.TenantRoleGrantedPayload{
-							UserID: userID, TenantID: tenantID, RoleCode: tr.RoleCode, ActorID: pending.InvitedBy,
+							UserID: userID, TenantID: tenantID, RoleID: tr.RoleID, RoleName: tr.RoleName, ActorID: pending.InvitedBy,
 						},
 					}); err != nil {
 						return err
@@ -825,7 +862,7 @@ func recordInvitation(ctx context.Context, inv *domain.PendingInvitation, actorI
 type InvitationInput struct {
 	Email               string
 	FullName            string
-	InitialTenantRoles  []domain.TenantRoleCode
+	InitialTenantRoles  []uuid.UUID // Catalog role UUIDs (ADR-0009)
 	InitialDeptMappings []domain.InvitationDeptMapping
 }
 

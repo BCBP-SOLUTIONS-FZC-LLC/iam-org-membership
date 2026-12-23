@@ -17,11 +17,12 @@ type GroupDeptRoleMapping struct {
 // GroupTenantRoleMapping is a Keycloak group → tenant_role mapping
 // ('member' excluded — elevated roles only). Owned by the Group Mapping
 // Service; this is the read-through cache's resolution-result type
-// (om:gtrm), populated from GroupMappingClient.Resolve.
+// (om:gtrm), populated from GroupMappingClient.Resolve (ADR-0009: role_id uuid).
 type GroupTenantRoleMapping struct {
 	TenantID          uuid.UUID
 	KeycloakGroupName string
-	RoleCode          TenantRoleCode // elevated only
+	RoleID            uuid.UUID // Catalog role UUID (ADR-0009)
+	RoleName          string    // resolved name; "" when not yet resolved
 }
 
 // GroupDeptMapping is a Keycloak group → department activation mapping.

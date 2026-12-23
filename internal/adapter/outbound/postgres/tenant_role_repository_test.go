@@ -13,10 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ── ListByRole — TM-8 owner-count lookup ────────────────────────────────
+// ── ListByRoleID — TM-8 owner-count lookup ───────────────────────────────
 
-func TestTenantRoleRepo_ListByRole_ExecutesRoleFilteredQuery(t *testing.T) {
+func TestTenantRoleRepo_ListByRoleID_ExecutesRoleFilteredQuery(t *testing.T) {
 	tenantID, memID, ownerID := uuid.New(), uuid.New(), uuid.New()
+	ownerRoleID := uuid.New()
 	now := time.Now()
 
 	var gotSQL string
@@ -29,7 +30,7 @@ func TestTenantRoleRepo_ListByRole_ExecutesRoleFilteredQuery(t *testing.T) {
 			return &fakeRows{
 				scripted: [][]any{
 					{
-						uuid.New(), tenantID, ownerID, memID, "tenant_owner",
+						uuid.New(), tenantID, ownerID, memID, ownerRoleID,
 						ownerID, int64(1), now, now, (*time.Time)(nil),
 					},
 				},
@@ -39,16 +40,16 @@ func TestTenantRoleRepo_ListByRole_ExecutesRoleFilteredQuery(t *testing.T) {
 	repo := NewTenantRoleRepository(nil)
 	ctx := injectTx(context.Background(), tx)
 
-	got, err := repo.ListByRole(ctx, tenantID, domain.RoleTenantOwner)
+	got, err := repo.ListByRoleID(ctx, tenantID, ownerRoleID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	assert.Contains(t, gotSQL, "role_code = $2")
+	assert.Contains(t, gotSQL, "role_id = $2")
 	assert.Contains(t, gotSQL, "deleted_at IS NULL")
 	require.Len(t, gotArgs, 2)
 	assert.Equal(t, tenantID, gotArgs[0])
-	assert.Equal(t, "tenant_owner", gotArgs[1],
-		"ListByRole must pass the string form of the enum, not the typed value")
-	assert.Equal(t, domain.RoleTenantOwner, got[0].RoleCode)
+	assert.Equal(t, ownerRoleID, gotArgs[1],
+		"ListByRoleID must pass the role UUID (ADR-0009)")
+	assert.Equal(t, ownerRoleID, got[0].RoleID)
 }
 
 // CRITICAL: an unrecognized error from the underlying Query call — the same
@@ -58,7 +59,7 @@ func TestTenantRoleRepo_ListByRole_ExecutesRoleFilteredQuery(t *testing.T) {
 // TestWrapConnErr_UnrecognizedGenericErrorPassesThroughUnchanged for the
 // full rationale — this test pins the same contract at the repository
 // layer specifically).
-func TestTenantRoleRepo_ListByRole_UnrecognizedQueryErrorPassesThroughUnchanged(t *testing.T) {
+func TestTenantRoleRepo_ListByRoleID_UnrecognizedQueryErrorPassesThroughUnchanged(t *testing.T) {
 	queryErr := errors.New("dial tcp: connection refused")
 	tx := &fakeTx{
 		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
@@ -66,11 +67,11 @@ func TestTenantRoleRepo_ListByRole_UnrecognizedQueryErrorPassesThroughUnchanged(
 		},
 	}
 	repo := NewTenantRoleRepository(nil)
-	_, err := repo.ListByRole(injectTx(context.Background(), tx), uuid.New(), domain.RoleTenantAdmin)
+	_, err := repo.ListByRoleID(injectTx(context.Background(), tx), uuid.New(), uuid.New())
 	assert.ErrorIs(t, err, queryErr)
 }
 
-func TestTenantRoleRepo_ListByRole_PgxErrNoRowsPassesThrough(t *testing.T) {
+func TestTenantRoleRepo_ListByRoleID_PgxErrNoRowsPassesThrough(t *testing.T) {
 	// pgx.ErrNoRows must NOT get remapped to ErrDependencyUnavailable —
 	// the service layer distinguishes "row missing" from "db down".
 	tx := &fakeTx{
@@ -79,11 +80,11 @@ func TestTenantRoleRepo_ListByRole_PgxErrNoRowsPassesThrough(t *testing.T) {
 		},
 	}
 	repo := NewTenantRoleRepository(nil)
-	_, err := repo.ListByRole(injectTx(context.Background(), tx), uuid.New(), domain.RoleTenantAdmin)
+	_, err := repo.ListByRoleID(injectTx(context.Background(), tx), uuid.New(), uuid.New())
 	assert.ErrorIs(t, err, pgx.ErrNoRows)
 }
 
-func TestTenantRoleRepo_ListByRole_PropagatesScanError(t *testing.T) {
+func TestTenantRoleRepo_ListByRoleID_PropagatesScanError(t *testing.T) {
 	// scripted values shorter than the SELECT column count → Scan error.
 	tx := &fakeTx{
 		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
@@ -91,11 +92,11 @@ func TestTenantRoleRepo_ListByRole_PropagatesScanError(t *testing.T) {
 		},
 	}
 	repo := NewTenantRoleRepository(nil)
-	_, err := repo.ListByRole(injectTx(context.Background(), tx), uuid.New(), domain.RoleTenantAdmin)
+	_, err := repo.ListByRoleID(injectTx(context.Background(), tx), uuid.New(), uuid.New())
 	assert.Error(t, err)
 }
 
-func TestTenantRoleRepo_ListByRole_RowsIteratorErrorPassesThroughUnchanged(t *testing.T) {
+func TestTenantRoleRepo_ListByRoleID_RowsIteratorErrorPassesThroughUnchanged(t *testing.T) {
 	// A rows.Err() mid-stream is, like the Query-level case above, not
 	// positively identifiable as a connectivity failure — it flows through
 	// wrapConnErr unchanged rather than getting silently reclassified.
@@ -106,16 +107,17 @@ func TestTenantRoleRepo_ListByRole_RowsIteratorErrorPassesThroughUnchanged(t *te
 		},
 	}
 	repo := NewTenantRoleRepository(nil)
-	_, err := repo.ListByRole(injectTx(context.Background(), tx), uuid.New(), domain.RoleTenantAdmin)
+	_, err := repo.ListByRoleID(injectTx(context.Background(), tx), uuid.New(), uuid.New())
 	assert.ErrorIs(t, err, iterErr)
 }
 
 // tenantRoleRow builds a scripted row matching scanTenantRole's Scan order
-// (10 fields).
-func tenantRoleRow(tenantID, userID uuid.UUID, role string, rv int64) []any {
+// (10 fields: id, tenant_id, user_id, tenant_membership_id, role_id,
+// granted_by, record_version, created_at, updated_at, deleted_at).
+func tenantRoleRow(tenantID, userID uuid.UUID, roleID uuid.UUID, rv int64) []any {
 	now := time.Now()
 	return []any{
-		uuid.New(), tenantID, userID, uuid.New(), role,
+		uuid.New(), tenantID, userID, uuid.New(), roleID,
 		uuid.New(), rv, now, now, (*time.Time)(nil),
 	}
 }
@@ -123,18 +125,18 @@ func tenantRoleRow(tenantID, userID uuid.UUID, role string, rv int64) []any {
 // ── Grant (idempotent, ON CONFLICT DO NOTHING) ──────────────────────────
 
 func TestTenantRoleRepo_Grant_ReturnsCreatedRowOnFreshInsert(t *testing.T) {
-	tenantID, userID := uuid.New(), uuid.New()
+	tenantID, userID, roleID := uuid.New(), uuid.New(), uuid.New()
 	tx := &fakeTx{
 		queryRowFn: func(context.Context, string, ...any) pgx.Row {
-			return &fakeRow{values: tenantRoleRow(tenantID, userID, "tenant_admin", 1)}
+			return &fakeRow{values: tenantRoleRow(tenantID, userID, roleID, 1)}
 		},
 	}
 	got, err := NewTenantRoleRepository(nil).Grant(injectTx(context.Background(), tx), &domain.TenantRole{
-		TenantID: tenantID, UserID: userID, RoleCode: domain.RoleTenantAdmin,
+		TenantID: tenantID, UserID: userID, RoleID: roleID,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, domain.RoleTenantAdmin, got.RoleCode)
+	assert.Equal(t, roleID, got.RoleID)
 }
 
 func TestTenantRoleRepo_Grant_UnrecognizedScanErrorPassesThrough(t *testing.T) {
@@ -145,13 +147,13 @@ func TestTenantRoleRepo_Grant_UnrecognizedScanErrorPassesThrough(t *testing.T) {
 		},
 	}
 	_, err := NewTenantRoleRepository(nil).Grant(injectTx(context.Background(), tx), &domain.TenantRole{
-		TenantID: uuid.New(), UserID: uuid.New(), RoleCode: domain.RoleTenantAdmin,
+		TenantID: uuid.New(), UserID: uuid.New(), RoleID: uuid.New(),
 	})
 	assert.ErrorIs(t, err, insertErr)
 }
 
 func TestTenantRoleRepo_Grant_ConflictAbsorbedFetchesExistingRow(t *testing.T) {
-	tenantID, userID := uuid.New(), uuid.New()
+	tenantID, userID, roleID := uuid.New(), uuid.New(), uuid.New()
 	callCount := 0
 	tx := &fakeTx{
 		queryRowFn: func(context.Context, string, ...any) pgx.Row {
@@ -159,11 +161,11 @@ func TestTenantRoleRepo_Grant_ConflictAbsorbedFetchesExistingRow(t *testing.T) {
 			if callCount == 1 {
 				return &fakeRow{err: pgx.ErrNoRows}
 			}
-			return &fakeRow{values: tenantRoleRow(tenantID, userID, "tenant_admin", 2)}
+			return &fakeRow{values: tenantRoleRow(tenantID, userID, roleID, 2)}
 		},
 	}
 	got, err := NewTenantRoleRepository(nil).Grant(injectTx(context.Background(), tx), &domain.TenantRole{
-		TenantID: tenantID, UserID: userID, RoleCode: domain.RoleTenantAdmin,
+		TenantID: tenantID, UserID: userID, RoleID: roleID,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, got)
@@ -182,7 +184,7 @@ func TestTenantRoleRepo_Grant_ConflictAbsorbedWinnerFetchErrorPassesThrough(t *t
 		},
 	}
 	_, err := NewTenantRoleRepository(nil).Grant(injectTx(context.Background(), tx), &domain.TenantRole{
-		TenantID: uuid.New(), UserID: uuid.New(), RoleCode: domain.RoleTenantAdmin,
+		TenantID: uuid.New(), UserID: uuid.New(), RoleID: uuid.New(),
 	})
 	assert.ErrorIs(t, err, winnerErr)
 }
@@ -190,14 +192,14 @@ func TestTenantRoleRepo_Grant_ConflictAbsorbedWinnerFetchErrorPassesThrough(t *t
 // ── Revoke ────────────────────────────────────────────────────────────
 
 func TestTenantRoleRepo_Revoke_SoftDeletesAndReturnsRow(t *testing.T) {
-	tenantID, userID := uuid.New(), uuid.New()
+	tenantID, userID, roleID := uuid.New(), uuid.New(), uuid.New()
 	tx := &fakeTx{
 		queryRowFn: func(context.Context, string, ...any) pgx.Row {
-			return &fakeRow{values: tenantRoleRow(tenantID, userID, "tender_admin", 1)}
+			return &fakeRow{values: tenantRoleRow(tenantID, userID, roleID, 1)}
 		},
 	}
 	got, err := NewTenantRoleRepository(nil).
-		Revoke(injectTx(context.Background(), tx), tenantID, userID, domain.RoleTenderAdmin)
+		Revoke(injectTx(context.Background(), tx), tenantID, userID, roleID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 }
@@ -209,7 +211,7 @@ func TestTenantRoleRepo_Revoke_NoRowsMapsToMemberNotFound(t *testing.T) {
 		},
 	}
 	_, err := NewTenantRoleRepository(nil).
-		Revoke(injectTx(context.Background(), tx), uuid.New(), uuid.New(), domain.RoleTenderAdmin)
+		Revoke(injectTx(context.Background(), tx), uuid.New(), uuid.New(), uuid.New())
 	assert.ErrorIs(t, err, domain.ErrMemberNotFound)
 }
 
@@ -221,7 +223,7 @@ func TestTenantRoleRepo_Revoke_UnrecognizedErrorPassesThrough(t *testing.T) {
 		},
 	}
 	_, err := NewTenantRoleRepository(nil).
-		Revoke(injectTx(context.Background(), tx), uuid.New(), uuid.New(), domain.RoleTenderAdmin)
+		Revoke(injectTx(context.Background(), tx), uuid.New(), uuid.New(), uuid.New())
 	assert.ErrorIs(t, err, revokeErr)
 }
 
@@ -232,7 +234,7 @@ func TestTenantRoleRepo_SoftDeleteAllForUser_ReturnsSoftDeletedRows(t *testing.T
 	tx := &fakeTx{
 		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 			return &fakeRows{scripted: [][]any{
-				tenantRoleRow(tenantID, userID, "tenant_admin", 1),
+				tenantRoleRow(tenantID, userID, uuid.New(), 1),
 			}}, nil
 		},
 	}

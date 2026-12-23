@@ -358,12 +358,13 @@ func TestAddFromRegister_AppliesInitialRolesAndDeptsWithEvents(t *testing.T) {
 	pendingID, invitedBy, deptID := uuid.New(), uuid.New(), uuid.New()
 	future := time.Now().UTC().Add(24 * time.Hour)
 
+	tenantAdminRoleID := uuid.New()
 	inv := &arInviteRepo{
 		findByKCUserFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.PendingInvitation, error) {
 			return &domain.PendingInvitation{
 				ID: pendingID, Status: domain.InvitePending, ExpiresAt: future, RecordVersion: 1,
 				InvitedBy:           invitedBy,
-				InitialTenantRoles:  []domain.TenantRoleCode{domain.RoleMember, domain.RoleTenantAdmin},
+				InitialTenantRoles:  []uuid.UUID{uuid.Nil, tenantAdminRoleID}, // uuid.Nil=member (skipped), tenantAdminRoleID=elevated
 				InitialDeptMappings: []domain.InvitationDeptMapping{{DepartmentID: deptID, Level: domain.DeptReviewer}},
 			}, nil
 		},
@@ -378,7 +379,7 @@ func TestAddFromRegister_AppliesInitialRolesAndDeptsWithEvents(t *testing.T) {
 	roleGranted := false
 	roles := &arRoleRepo{grantFn: func(_ context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 		roleGranted = true
-		assert.Equal(t, domain.RoleTenantAdmin, tr.RoleCode, "TR-7: 'member' must be skipped, only elevated roles granted")
+		assert.Equal(t, tenantAdminRoleID, tr.RoleID, "TR-7: uuid.Nil (member) must be skipped, only elevated roles granted")
 		return tr, nil
 	}}
 	deptAssigned := false
@@ -430,7 +431,7 @@ func TestAddFromRegister_RoleGrantErrorPropagates(t *testing.T) {
 		findByKCUserFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.PendingInvitation, error) {
 			return &domain.PendingInvitation{
 				ID: pendingID, Status: domain.InvitePending, ExpiresAt: future, RecordVersion: 1,
-				InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenantAdmin},
+				InitialTenantRoles: []uuid.UUID{uuid.New()},
 			}, nil
 		},
 		lockByIDFn: func(_ context.Context, id uuid.UUID) (*domain.PendingInvitation, error) {
@@ -485,7 +486,7 @@ func TestAddFromRegister_NoEventPublisher_SkipsEnqueueButStillApplies(t *testing
 		findByKCUserFn: func(context.Context, uuid.UUID, uuid.UUID) (*domain.PendingInvitation, error) {
 			return &domain.PendingInvitation{
 				ID: pendingID, Status: domain.InvitePending, ExpiresAt: future, RecordVersion: 1,
-				InitialTenantRoles:  []domain.TenantRoleCode{domain.RoleTenantAdmin},
+				InitialTenantRoles:  []uuid.UUID{uuid.New()},
 				InitialDeptMappings: []domain.InvitationDeptMapping{{DepartmentID: deptID, Level: domain.DeptPreparator}},
 			}, nil
 		},

@@ -6,7 +6,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // ParkedTenantEventRepository is pending_tenant_events (CD-50, EVT-18). It
@@ -22,7 +21,7 @@ func NewParkedTenantEventRepository(pool *pgcommon.Pool) *ParkedTenantEventRepos
 }
 
 func (r *ParkedTenantEventRepository) Park(ctx context.Context, ev port.ParkedTenantEvent) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO pending_tenant_events (event_id, tenant_id, event_type, occurred_at, envelope)
 			VALUES ($1, $2, $3, $4, $5::jsonb)
@@ -37,7 +36,7 @@ func (r *ParkedTenantEventRepository) Park(ctx context.Context, ev port.ParkedTe
 
 func (r *ParkedTenantEventRepository) ListForTenant(ctx context.Context, tenantID uuid.UUID) ([]port.ParkedTenantEvent, error) {
 	var out []port.ParkedTenantEvent
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT event_id, tenant_id, event_type, occurred_at, envelope, parked_at
 			FROM pending_tenant_events
@@ -61,7 +60,7 @@ func (r *ParkedTenantEventRepository) ListForTenant(ctx context.Context, tenantI
 
 func (r *ParkedTenantEventRepository) Claim(ctx context.Context, eventID uuid.UUID) (bool, error) {
 	var claimed bool
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM pending_tenant_events WHERE event_id = $1`, eventID)
 		if err != nil {
 			return err
@@ -76,7 +75,7 @@ func (r *ParkedTenantEventRepository) Claim(ctx context.Context, eventID uuid.UU
 // must run inside the caller's transaction — the lock is released at commit
 // or rollback, never held across transactions.
 func (r *ParkedTenantEventRepository) LockTenantProvisioning(ctx context.Context, tenantID uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 50))`, tenantID)
 		return err
 	})

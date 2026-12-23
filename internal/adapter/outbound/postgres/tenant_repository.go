@@ -12,8 +12,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // TenantRepository implements port.TenantRepository against Postgres.
@@ -42,11 +40,11 @@ const tenantSelectColumns = `
 
 func (r *TenantRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Tenant, error) {
 	var t *domain.Tenant
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `SELECT `+tenantSelectColumns+` FROM tenants WHERE id = $1 AND deleted_at IS NULL`, id)
 		found, scanErr := scanTenant(row)
 		if scanErr != nil {
-			if errors.Is(scanErr, pgx.ErrNoRows) {
+			if errors.Is(scanErr, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrTenantNotFound, "tenant not found")
 			}
 			return scanErr
@@ -64,11 +62,11 @@ func (r *TenantRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.
 // Used only by iam-system internal paths (I-2 RP cleanup, reconcilers).
 func (r *TenantRepository) FindByIDIncludingDeleted(ctx context.Context, id uuid.UUID) (*domain.Tenant, error) {
 	var t *domain.Tenant
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `SELECT `+tenantSelectColumns+` FROM tenants WHERE id = $1`, id)
 		found, scanErr := scanTenant(row)
 		if scanErr != nil {
-			if errors.Is(scanErr, pgx.ErrNoRows) {
+			if errors.Is(scanErr, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrTenantNotFound, "tenant not found")
 			}
 			return scanErr
@@ -124,11 +122,11 @@ func (r *TenantRepository) Update(ctx context.Context, id uuid.UUID, patch *doma
 		` WHERE id = $1 AND record_version = $2 AND deleted_at IS NULL RETURNING ` + tenantSelectColumns
 
 	var out *domain.Tenant
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, sql, args...)
 		found, scanErr := scanTenant(row)
 		if scanErr != nil {
-			if errors.Is(scanErr, pgx.ErrNoRows) {
+			if errors.Is(scanErr, pgcommon.ErrNoRows) {
 				// Distinguish "not found" from "version conflict" by re-reading
 				// the row without the version predicate. On a genuine 404 the
 				// tenants policy returns 0 rows too — so we probe first.
@@ -148,7 +146,7 @@ func (r *TenantRepository) Update(ctx context.Context, id uuid.UUID, patch *doma
 // SetRealmSyncPending marks realm_sync_pending=true for the realm-config-sync
 // reconciler (T-15/§16 A58). Called when RP.PatchRealmConfig fails post-commit.
 func (r *TenantRepository) SetRealmSyncPending(ctx context.Context, tenantID uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		cmd, err := tx.Exec(ctx,
 			`UPDATE tenants SET realm_sync_pending = true WHERE id = $1 AND deleted_at IS NULL`,
 			tenantID)
@@ -186,7 +184,7 @@ func (r *TenantRepository) Insert(ctx context.Context, t *domain.Tenant) (*domai
 
 	var out *domain.Tenant
 	var wasCreated bool
-	err = withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err = withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			INSERT INTO tenants (
 				id, slug, name, plan, feature_flags, status,
@@ -206,7 +204,7 @@ func (r *TenantRepository) Insert(ctx context.Context, t *domain.Tenant) (*domai
 			if pgcommon.IsUniqueViolation(scanErr) && strings.Contains(pgcommon.ConstraintName(scanErr), "slug") {
 				return domain.NewError(domain.ErrSlugAlreadyTaken, "slug already taken")
 			}
-			if errors.Is(scanErr, pgx.ErrNoRows) {
+			if errors.Is(scanErr, pgcommon.ErrNoRows) {
 				// ON CONFLICT (id) DO NOTHING — row already exists. Load it and
 				// return with wasCreated=false so the handler serves 200.
 				existing, existingErr := scanTenant(tx.QueryRow(ctx, `SELECT `+tenantSelectColumns+` FROM tenants WHERE id = $1 AND deleted_at IS NULL`, t.ID))
@@ -233,11 +231,11 @@ func (r *TenantRepository) Insert(ctx context.Context, t *domain.Tenant) (*domai
 // predicate (last writer wins); the touch trigger bumps record_version.
 func (r *TenantRepository) SetLogoKey(ctx context.Context, id uuid.UUID, key string) (*domain.Tenant, error) {
 	var out *domain.Tenant
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `UPDATE tenants SET logo_key = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING `+tenantSelectColumns, id, key)
 		found, scanErr := scanTenant(row)
 		if scanErr != nil {
-			if errors.Is(scanErr, pgx.ErrNoRows) {
+			if errors.Is(scanErr, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrTenantNotFound, "tenant not found")
 			}
 			return scanErr
@@ -256,7 +254,7 @@ func (r *TenantRepository) SetLogoKey(ctx context.Context, id uuid.UUID, key str
 // RLS-scoped app pool; see the port.TenantRepository doc comment.
 func (r *TenantRepository) ListSubscriptionLapses(ctx context.Context, graceDays int) ([]domain.Tenant, error) {
 	var out []domain.Tenant
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		// LIMIT 1000: safety cap so a large historical backlog of cancelled
 		// tenants cannot exhaust the sysPool or produce a 100 MB response.
 		// Tenants processed in one poll (suspended by RP) drop out naturally
@@ -323,7 +321,7 @@ func (r *TenantRepository) ListTenantsForOperator(ctx context.Context, f domain.
 		` ORDER BY created_at ASC, id ASC LIMIT ` + next(limit+1)
 
 	var out []domain.Tenant
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return err
@@ -364,7 +362,7 @@ func escapeLike(s string) string {
 // BYPASSRLS sysPool (see the port doc comment).
 func (r *TenantRepository) ResolveByIdentifier(ctx context.Context, identifier string) (domain.TenantResolution, error) {
 	var out domain.TenantResolution
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		var (
 			id        uuid.UUID
 			realm     string
@@ -386,7 +384,7 @@ func (r *TenantRepository) ResolveByIdentifier(ctx context.Context, identifier s
 			) m
 			ORDER BY priority, ord DESC
 			LIMIT 1`, identifier).Scan(&id, &realm, &realmType)
-		if errors.Is(scanErr, pgx.ErrNoRows) {
+		if errors.Is(scanErr, pgcommon.ErrNoRows) {
 			return nil
 		}
 		if scanErr != nil {
@@ -405,7 +403,7 @@ func (r *TenantRepository) ResolveByIdentifier(ctx context.Context, identifier s
 }
 
 func (r *TenantRepository) LockByID(ctx context.Context, id uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		tag, err := tx.Exec(ctx, `SELECT id FROM tenants WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id)
 		if err != nil {
 			return err
@@ -419,14 +417,14 @@ func (r *TenantRepository) LockByID(ctx context.Context, id uuid.UUID) error {
 
 func (r *TenantRepository) LicensedSeatsForUpdate(ctx context.Context, id uuid.UUID) (int, error) {
 	var n int
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `SELECT licensed_seats FROM tenants WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&n)
 	})
 	return n, err
 }
 
 func (r *TenantRepository) SetFeatureFlags(ctx context.Context, id uuid.UUID, flags []byte, expectedVersion int64) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`UPDATE tenants SET feature_flags = $2::jsonb WHERE id = $1 AND record_version = $3 AND deleted_at IS NULL`,
 			id, string(flags), expectedVersion)
@@ -449,7 +447,7 @@ func (r *TenantRepository) SetFeatureFlags(ctx context.Context, id uuid.UUID, fl
 }
 
 func (r *TenantRepository) ClearOwnerlessSince(ctx context.Context, id uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE tenants SET ownerless_since = NULL WHERE id = $1`, id)
 		return err
 	})
@@ -457,7 +455,7 @@ func (r *TenantRepository) ClearOwnerlessSince(ctx context.Context, id uuid.UUID
 
 func (r *TenantRepository) MarkOwnerlessIfUnset(ctx context.Context, id uuid.UUID) (bool, error) {
 	var flipped bool
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE tenants SET ownerless_since = now() WHERE id = $1 AND ownerless_since IS NULL`, id)
 		if err != nil {
 			return err
@@ -469,7 +467,7 @@ func (r *TenantRepository) MarkOwnerlessIfUnset(ctx context.Context, id uuid.UUI
 }
 
 func (r *TenantRepository) SetRealmFields(ctx context.Context, id uuid.UUID, realmID string, realmType domain.RealmType, shard string, recordVersion int64) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`UPDATE tenants SET realm_id = $2, realm_type = $3, keycloak_shard = $4 WHERE id = $1 AND record_version = $5`,
 			id, realmID, string(realmType), shard, recordVersion)
@@ -497,7 +495,7 @@ func (r *TenantRepository) SetRealmFields(ctx context.Context, id uuid.UUID, rea
 
 func (r *TenantRepository) LockForProjection(ctx context.Context, id uuid.UUID) (*port.TenantProjectionLock, error) {
 	var lock *port.TenantProjectionLock
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		var status, plan string
 		var lastEventAt, seatsLastEventAt, planLastEventAt *time.Time
 		var trialPlan *string
@@ -508,7 +506,7 @@ func (r *TenantRepository) LockForProjection(ctx context.Context, id uuid.UUID) 
 			FROM tenants WHERE id = $1 AND deleted_at IS NULL
 			FOR UPDATE`, id).Scan(&status, &plan, &lastEventAt, &seatsLastEventAt, &planLastEventAt, &trialPlan, &revertedConversion)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return nil
 			}
 			return err
@@ -531,14 +529,14 @@ func (r *TenantRepository) LockForProjection(ctx context.Context, id uuid.UUID) 
 }
 
 func (r *TenantRepository) SetLastEventAt(ctx context.Context, id uuid.UUID, t time.Time) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE tenants SET last_event_at = $2 WHERE id = $1`, id, t)
 		return err
 	})
 }
 
 func (r *TenantRepository) SetSeatsLastEventAt(ctx context.Context, id uuid.UUID, t time.Time) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE tenants SET seats_last_event_at = $2 WHERE id = $1`, id, t)
 		return err
 	})
@@ -546,7 +544,7 @@ func (r *TenantRepository) SetSeatsLastEventAt(ctx context.Context, id uuid.UUID
 
 // SetPlanLastEventAt advances the plan watermark (EVT-14, rev 2.62).
 func (r *TenantRepository) SetPlanLastEventAt(ctx context.Context, id uuid.UUID, t time.Time) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE tenants SET plan_last_event_at = $2 WHERE id = $1`, id, t)
 		return err
 	})
@@ -554,7 +552,7 @@ func (r *TenantRepository) SetPlanLastEventAt(ctx context.Context, id uuid.UUID,
 
 func (r *TenantRepository) ApplyLifecyclePatch(ctx context.Context, id uuid.UUID, patch port.TenantLifecyclePatch) (int64, error) {
 	var n int64
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := execLifecyclePatch(ctx, tx, id, patch)
 		if err != nil {
 			return err
@@ -565,27 +563,33 @@ func (r *TenantRepository) ApplyLifecyclePatch(ctx context.Context, id uuid.UUID
 	return n, err
 }
 
-func execLifecyclePatch(ctx context.Context, tx pgx.Tx, id uuid.UUID, patch port.TenantLifecyclePatch) (int64, error) {
-	var (
-		tag pgconn.CommandTag
-		err error
-	)
+// execRows runs sql+args on tx, returning the rows-affected count without
+// naming pgconn.CommandTag (so the postgres package never imports pgconn directly).
+func execRows(ctx context.Context, tx pgcommon.Tx, sql string, args ...any) (int64, error) {
+	tag, err := tx.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func execLifecyclePatch(ctx context.Context, tx pgcommon.Tx, id uuid.UUID, patch port.TenantLifecyclePatch) (int64, error) {
 	switch patch.Op {
 	case port.LifecycleSetRealm:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET realm_id = $2, realm_type = $3, keycloak_shard = $4
 			WHERE id = $1`, id, patch.RealmID, patch.RealmType, patch.KeycloakShard)
 	case port.LifecycleActivatePaid:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET status = 'active', subscription_started_at = now(), plan = $2,
 			                    trial_plan = CASE WHEN status IN ('trial', 'trial_expired') THEN plan ELSE trial_plan END,
 			                    suspension_source = NULL
 			WHERE id = $1`, id, string(patch.Plan))
 	case port.LifecycleSetStatusClearSuspension:
-		tag, err = tx.Exec(ctx, `UPDATE tenants SET status = $2, suspension_source = NULL WHERE id = $1`,
+		return execRows(ctx, tx, `UPDATE tenants SET status = $2, suspension_source = NULL WHERE id = $1`,
 			id, string(patch.Status))
 	case port.LifecycleTrialReactivate:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants t
 			SET status = 'trial',
 			    trial_ends_at = COALESCE($3::timestamptz, now() + make_interval(days => $2)),
@@ -593,37 +597,37 @@ func execLifecyclePatch(ctx context.Context, tx pgx.Tx, id uuid.UUID, patch port
 			    suspension_source = NULL
 			WHERE t.id = $1 AND t.trial_reactivation_count < 1`, id, patch.TrialDurationDays, patch.TrialEndsAt)
 	case port.LifecycleSuspendBillingLapse:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET status = 'suspended',
 			                    suspension_source = $2,
 			                    cancelled_at = COALESCE(cancelled_at, now())
 			WHERE id = $1`, id, string(domain.SuspensionSourceBillingLapse))
 	case port.LifecycleSuspendOperator:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET status = 'suspended', suspension_source = $2
 			WHERE id = $1`, id, string(domain.SuspensionSourceOperator))
 	case port.LifecycleOffboard:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET status = 'offboarded', deleted_at = now(),
 			                    cancelled_at = COALESCE(cancelled_at, now()),
 			                    suspension_source = NULL
 			WHERE id = $1`, id)
 	case port.LifecycleSetPlan:
-		tag, err = tx.Exec(ctx, `UPDATE tenants SET plan = $2 WHERE id = $1`, id, string(patch.Plan))
+		return execRows(ctx, tx, `UPDATE tenants SET plan = $2 WHERE id = $1`, id, string(patch.Plan))
 	case port.LifecycleCancel:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, now()),
 			                    suspension_source = NULL WHERE id = $1`, id)
 	case port.LifecycleReactivatePaid:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET status = 'active', cancelled_at = NULL, suspension_source = NULL
 			WHERE id = $1 AND subscription_started_at IS NOT NULL`, id)
 	case port.LifecycleReactivateTrial:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants SET status = 'trial', cancelled_at = NULL, suspension_source = NULL
 			WHERE id = $1 AND subscription_started_at IS NULL`, id)
 	case port.LifecycleRevertConversion:
-		tag, err = tx.Exec(ctx, `
+		return execRows(ctx, tx, `
 			UPDATE tenants
 			SET status = 'trial',
 			    trial_ends_at = COALESCE($3::timestamptz, now() + make_interval(days => $2)),
@@ -636,14 +640,10 @@ func execLifecyclePatch(ctx context.Context, tx pgx.Tx, id uuid.UUID, patch port
 			    plan_last_event_at = GREATEST(plan_last_event_at, $6::timestamptz)
 			WHERE id = $1`, id, patch.TrialDurationDays, patch.TrialEndsAt, string(patch.Plan), patch.LicensedSeats, patch.EventTime)
 	case port.LifecycleSetLicensedSeats:
-		tag, err = tx.Exec(ctx, `UPDATE tenants SET licensed_seats = $2 WHERE id = $1`, id, patch.LicensedSeats)
+		return execRows(ctx, tx, `UPDATE tenants SET licensed_seats = $2 WHERE id = $1`, id, patch.LicensedSeats)
 	default:
 		return 0, fmt.Errorf("unknown tenant lifecycle op %d", patch.Op)
 	}
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
 }
 
 // gdprWipeTables are Core's own tenant-scoped tables deleted on
@@ -659,7 +659,7 @@ var gdprWipeTables = []string{
 }
 
 func (r *TenantRepository) WipeTenantChildren(ctx context.Context, id uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		for _, table := range gdprWipeTables {
 			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1`, id); err != nil {
 				return fmt.Errorf("GDPR wipe: delete from %s: %w", table, err)
@@ -673,7 +673,7 @@ func (r *TenantRepository) WipeTenantChildren(ctx context.Context, id uuid.UUID)
 // ON DELETE CASCADE wipes all child tables in the same transaction.
 // Called by trial-cleanup via TxRunner so the outbox publish is atomic.
 func (r *TenantRepository) HardDeleteTenant(ctx context.Context, id uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM tenants WHERE id = $1`, id)
 		return err
 	})
@@ -685,7 +685,7 @@ func (r *TenantRepository) HardDeleteTenant(ctx context.Context, id uuid.UUID) e
 // the tenant's platform-automation principal (I-23, Option A, §6.2.3.10).
 // Idempotent — a re-mint with a new sub just overwrites the previous value.
 func (r *TenantRepository) SetAutomationPrincipalID(ctx context.Context, tenantID, keycloakSub uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		result, err := tx.Exec(ctx,
 			`UPDATE tenants SET automation_principal_id = $2 WHERE id = $1 AND deleted_at IS NULL`,
 			tenantID, keycloakSub,
@@ -700,12 +700,12 @@ func (r *TenantRepository) SetAutomationPrincipalID(ctx context.Context, tenantI
 	})
 }
 
-func (r *TenantRepository) optimisticConflictOrNotFound(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+func (r *TenantRepository) optimisticConflictOrNotFound(ctx context.Context, tx pgcommon.Tx, id uuid.UUID) error {
 	row := tx.QueryRow(ctx, `SELECT record_version, updated_at FROM tenants WHERE id = $1 AND deleted_at IS NULL`, id)
 	var currentVersion int64
 	var updatedAt any
 	if err := row.Scan(&currentVersion, &updatedAt); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgcommon.ErrNoRows) {
 			return domain.NewError(domain.ErrTenantNotFound, "tenant not found")
 		}
 		return err

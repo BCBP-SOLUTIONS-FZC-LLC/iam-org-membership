@@ -19,6 +19,35 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// ihOwnerCatalog is a minimal RoleCatalogReader that returns a valid UUID for
+// "tenant_owner" so ProvisioningService and OperatorService tests can reach
+// their happy path without a real Catalog service.
+type ihOwnerCatalog struct{}
+
+var ihOwnerRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000001")
+
+func (*ihOwnerCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return []domain.CatalogRole{
+		{ID: ihOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true},
+	}, nil
+}
+func (*ihOwnerCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
+	if roleID == ihOwnerRoleID {
+		r := domain.CatalogRole{ID: ihOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true}
+		return &r, nil
+	}
+	return nil, nil
+}
+func (*ihOwnerCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
+	if name == domain.RoleTenantOwner {
+		r := domain.CatalogRole{ID: ihOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true}
+		return &r, nil
+	}
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*ihOwnerCatalog)(nil)
+
 // ── shared local fakes (prefix "ih") ────────────────────────────────────
 
 // ihMembershipInsertRepo overrides Insert on top of happyMembershipRepo
@@ -70,7 +99,7 @@ func buildFullProvisioningSvc(tenants port.TenantRepository, mems port.Membershi
 		tenants, mems, &p28RoleRepo{}, &drhDeptMemRepo{}, &drhLabelRepo{},
 		&drhTenantDeptRepo{}, &drhDeptRepo{}, &ihPlanCatalogReader{},
 		happyTxRunner{}, happyCacheStub{}, &happyRPClient{},
-	)
+	).WithCatalog(&ihOwnerCatalog{})
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -610,7 +639,7 @@ func TestAssigneeOverride_Success_200(t *testing.T) {
 	}}
 	roles := &mhRoleRepo{listByUserFn: func(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
 		if uid == actorID {
-			return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleName: domain.RoleTenderAdmin}}, nil
 		}
 		return nil, nil
 	}}

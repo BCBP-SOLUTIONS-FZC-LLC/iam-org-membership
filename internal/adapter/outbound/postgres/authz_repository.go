@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // AuthZRepository implements port.AuthZRepository against Postgres — the
@@ -35,7 +34,7 @@ func NewAuthZRepository(pool *pgcommon.Pool) *AuthZRepository {
 // to empty slices so the service layer never sees nil collections.
 func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID, userID uuid.UUID) (*port.MembershipProjectionRow, error) {
 	var out *port.MembershipProjectionRow
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		var (
 			mStatus, tStatus, tPlan, tLocale, tResidencyMode string
 			mfaFresh                                         int
@@ -57,8 +56,8 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 				t.feature_flags,
 				COALESCE(
 					to_json(
-						array_agg(DISTINCT tr.role_code ORDER BY tr.role_code)
-						FILTER (WHERE tr.role_code IS NOT NULL)
+						array_agg(DISTINCT tr.role_id ORDER BY tr.role_id)
+						FILTER (WHERE tr.role_id IS NOT NULL)
 					),
 					'[]'::json
 				) AS roles,
@@ -104,20 +103,24 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 			&rolesJSON, &deptsJSON,
 		)
 		if err != nil {
-			if err == pgx.ErrNoRows {
+			if err == pgcommon.ErrNoRows {
 				return nil // out stays nil — AuthZService maps that to 404
 			}
 			return err
 		}
 
-		// Unmarshal roles: JSON array of strings e.g. ["tenant_admin","tender_admin"]
+		// Unmarshal roles: JSON array of UUID strings e.g. ["550e8400-...","..."]
 		var roleStrs []string
 		if err := json.Unmarshal(rolesJSON, &roleStrs); err != nil {
 			return err
 		}
-		roles := make([]domain.TenantRoleCode, len(roleStrs))
-		for i, rc := range roleStrs {
-			roles[i] = domain.TenantRoleCode(rc)
+		roleIDs := make([]uuid.UUID, 0, len(roleStrs))
+		for _, rs := range roleStrs {
+			id, perr := uuid.Parse(rs)
+			if perr != nil {
+				continue // skip malformed; self-heals on next refresh
+			}
+			roleIDs = append(roleIDs, id)
 		}
 
 		// Unmarshal departments: JSON array of {department_id, role_level}
@@ -152,7 +155,7 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 			LocalAccountsEnabled: localAccountsEnabled,
 			ResidencyMode:        domain.ResidencyMode(tResidencyMode),
 			TenantFeatureFlags:   tenantFlags,
-			Roles:                roles,
+			RoleIDs:              roleIDs,
 			Departments:          depts,
 		}
 		return nil
@@ -168,7 +171,7 @@ func (r *AuthZRepository) FindMembershipProjection(ctx context.Context, tenantID
 // no membership row required (AUTH-9: the automation principal has none).
 func (r *AuthZRepository) IsAutomationPrincipal(ctx context.Context, tenantID, userID uuid.UUID) (bool, error) {
 	var exists bool
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT EXISTS(
 				SELECT 1 FROM tenants

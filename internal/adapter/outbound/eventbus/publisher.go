@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
@@ -58,12 +58,14 @@ var _ port.EventPublisher = (*Publisher)(nil)
 // on the transaction TxRunner stored in ctx. Glue encoding is deferred to
 // the outbox runner's SNS publisher (WithCodec).
 func (p *Publisher) Enqueue(ctx context.Context, event *domain.DomainEvent) error {
-	raw, err := json.Marshal(event.Data)
+	rawBytes, err := json.Marshal(event.Data)
 	if err != nil {
 		return fmt.Errorf("marshal event payload: %w", err)
 	}
+	raw := json.RawMessage(rawBytes)
 	// Schema validation only — codec must wrap NoopCodec so no wire encoding
-	// occurs here. The returned bytes are discarded; we always store raw JSON.
+	// occurs here (Glue encoding is deferred to the outbox runner's SNS publisher).
+	// The returned bytes are discarded; we always store plain JSON in outbox_events.
 	if _, _, err := p.codec.Encode(ctx, event.Type, raw); err != nil {
 		return fmt.Errorf("validate event %s: %w", event.Type, err)
 	}
@@ -88,7 +90,7 @@ func (p *Publisher) Enqueue(ctx context.Context, event *domain.DomainEvent) erro
 		opts = append(opts, events.WithCorrelationID(sc.SpanID))
 	}
 	// Store plain JSON payload — Glue encoding happens at publish time.
-	env := events.NewEnvelope(event.Type, p.source, json.RawMessage(raw), opts...)
+	env := events.NewEnvelope(event.Type, p.source, raw, opts...)
 	envBytes, _ := json.Marshal(env)
 	if p.log != nil {
 		p.log.Debug("outbox.Enqueue", map[string]any{"type": event.Type, "envelope": string(envBytes)})
@@ -131,7 +133,7 @@ func orderingKey(env events.Envelope[json.RawMessage]) string {
 const orderingLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
 
 // enqueue writes env to the outbox, ordered by orderingKey when it has one.
-func enqueue(ctx context.Context, tx pgx.Tx, env events.Envelope[json.RawMessage]) error {
+func enqueue(ctx context.Context, tx pgcommon.Tx, env events.Envelope[json.RawMessage]) error {
 	key := orderingKey(env)
 	if key == "" {
 		return outbox.Enqueue(ctx, tx, env)

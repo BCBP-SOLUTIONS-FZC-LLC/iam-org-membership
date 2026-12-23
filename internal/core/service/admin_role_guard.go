@@ -40,7 +40,7 @@ func requireOwnerForAdminRoles(ctx context.Context, touched []domain.TenantRoleC
 func requireOwnerForPrivilegedTarget(ctx context.Context, targetRoles []domain.TenantRole) error {
 	codes := make([]domain.TenantRoleCode, len(targetRoles))
 	for i, tr := range targetRoles {
-		codes[i] = tr.RoleCode
+		codes[i] = tr.RoleName
 	}
 	return requireOwnerIfAdminRole(ctx, codes,
 		"only a tenant_owner may suspend, reactivate, remove, reset MFA for or resolve removal of a tenant_owner or tenant_admin")

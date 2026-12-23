@@ -110,6 +110,10 @@ func (f *ckCatalogAdminClient) Plans(ctx context.Context) ([]port.CatalogPlan, e
 	return nil, errors.New("not configured")
 }
 
+func (f *ckCatalogAdminClient) Roles(_ context.Context, _ uuid.UUID) ([]port.CatalogRole, error) {
+	return nil, nil
+}
+
 var _ port.CatalogAdminClient = (*ckCatalogAdminClient)(nil)
 
 // ── ckTenantRepo — stub TenantRepository ─────────────────────────────────
@@ -210,19 +214,19 @@ func (r *ckTenantRoleRepo) ListByUser(_ context.Context, _, _ uuid.UUID) ([]doma
 func (r *ckTenantRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ckTenantRoleRepo) ListByRole(_ context.Context, _ uuid.UUID, _ domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (r *ckTenantRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (r *ckTenantRoleRepo) CountActiveOwners(_ context.Context, _ uuid.UUID) (int, error) {
+func (r *ckTenantRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
 	return 0, nil
 }
-func (r *ckTenantRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *ckTenantRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (r *ckTenantRoleRepo) Grant(_ context.Context, tr *domain.TenantRole) (*domain.TenantRole, error) {
 	return tr, nil
 }
-func (r *ckTenantRoleRepo) Revoke(_ context.Context, _, _ uuid.UUID, _ domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (r *ckTenantRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return &domain.TenantRole{}, nil
 }
 func (r *ckTenantRoleRepo) SoftDeleteAllForUser(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {

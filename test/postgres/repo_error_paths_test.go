@@ -1295,7 +1295,7 @@ func TestErrPaths_AuthZRepo(t *testing.T) {
 			memID, tenantID, userID)
 		require.NoError(t, err)
 		_, err = rawPool.Exec(ctx,
-			`INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_code, granted_by) VALUES (gen_random_uuid(), $1, $2, $3, 'tenant_admin', $2)`,
+			`INSERT INTO tenant_roles (id, tenant_id, user_id, tenant_membership_id, role_id, granted_by) VALUES (gen_random_uuid(), $1, $2, $3, '00000001-0000-0000-0000-000000000001', $2)`,
 			tenantID, userID, memID)
 		require.NoError(t, err)
 		_, err = rawPool.Exec(ctx,
@@ -1312,8 +1312,7 @@ func TestErrPaths_AuthZRepo(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, proj)
 		assert.Equal(t, domain.MembershipActive, proj.MembershipStatus)
-		assert.Len(t, proj.Roles, 1)
-		assert.Equal(t, domain.TenantRoleCode("tenant_admin"), proj.Roles[0])
+		assert.Len(t, proj.RoleIDs, 1, "one role UUID must be returned")
 		assert.Len(t, proj.Departments, 1)
 		assert.Equal(t, deptID, proj.Departments[0].DepartmentID)
 	})
@@ -1335,7 +1334,7 @@ func TestErrPaths_AuthZRepo(t *testing.T) {
 		proj, err := repo.FindMembershipProjection(tctx, tenantID, userID)
 		require.NoError(t, err)
 		require.NotNil(t, proj)
-		assert.Empty(t, proj.Roles)
+		assert.Empty(t, proj.RoleIDs)
 		assert.Empty(t, proj.Departments)
 	})
 }

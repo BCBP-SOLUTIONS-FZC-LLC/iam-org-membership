@@ -82,7 +82,7 @@ func TestReassignOwner_GrantErrorPropagates(t *testing.T) {
 	roles := &extRoleRepo{grantFn: func(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 		return nil, grantErr
 	}}
-	svc := service.NewOperatorService(tenants, roles, mem, nil, &arTxRunner{})
+	svc := service.NewOperatorService(tenants, roles, mem, nil, &arTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	_, err := svc.ReassignOwner(context.Background(), uuid.New(), newOwnerID, uuid.New())
 	assert.ErrorIs(t, err, grantErr)
 }
@@ -92,7 +92,7 @@ func TestReassignOwner_ClearOwnerlessSinceErrorPropagates(t *testing.T) {
 	clearErr := errors.New("db down")
 	tenants := &invTenantRepo{clearOwnerlessSinceFn: func(context.Context, uuid.UUID) error { return clearErr }}
 	mem := activeMemberRepoFor(newOwnerID)
-	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &arTxRunner{})
+	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &arTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	_, err := svc.ReassignOwner(context.Background(), uuid.New(), newOwnerID, uuid.New())
 	assert.ErrorIs(t, err, clearErr)
 }
@@ -102,7 +102,8 @@ func TestReassignOwner_TxRunnerErrorPropagates(t *testing.T) {
 	txErr := errors.New("tx aborted")
 	tenants := &invTenantRepo{}
 	mem := activeMemberRepoFor(newOwnerID)
-	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &passthroughTxRunner{runErr: txErr})
+	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &passthroughTxRunner{runErr: txErr}).
+		WithCatalog(&unitOwnerCatalog{})
 	_, err := svc.ReassignOwner(context.Background(), uuid.New(), newOwnerID, uuid.New())
 	assert.ErrorIs(t, err, txErr)
 }
@@ -112,10 +113,10 @@ func TestReassignOwner_NoEventPublisherInContext_SkipsEmission(t *testing.T) {
 	tenants := &invTenantRepo{}
 	mem := activeMemberRepoFor(newOwnerID)
 	// arTxRunner with pub==nil just calls fn(ctx) directly — no publisher injected.
-	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &arTxRunner{})
+	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &arTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	got, err := svc.ReassignOwner(context.Background(), uuid.New(), newOwnerID, uuid.New())
 	require.NoError(t, err)
-	assert.Equal(t, domain.RoleTenantOwner, got.RoleCode)
+	assert.Equal(t, domain.RoleTenantOwner, got.RoleName)
 }
 
 func TestReassignOwner_Success_EmitsEventAndInvalidatesCaches(t *testing.T) {
@@ -124,12 +125,12 @@ func TestReassignOwner_Success_EmitsEventAndInvalidatesCaches(t *testing.T) {
 	mem := activeMemberRepoFor(newOwnerID)
 	pub := &arPub{}
 	cache := &spyCache{}
-	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, cache, &arTxRunner{pub: pub})
+	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, cache, &arTxRunner{pub: pub}).WithCatalog(&unitOwnerCatalog{})
 
 	got, err := svc.ReassignOwner(context.Background(), tenantID, newOwnerID, actorID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, domain.RoleTenantOwner, got.RoleCode)
+	assert.Equal(t, domain.RoleTenantOwner, got.RoleName)
 
 	require.Len(t, pub.events, 1)
 	assert.Equal(t, domain.EventTenantRoleGranted, pub.events[0].Type)
@@ -146,7 +147,7 @@ func TestReassignOwner_NilCache_IsSafe(t *testing.T) {
 	newOwnerID := uuid.New()
 	tenants := &invTenantRepo{}
 	mem := activeMemberRepoFor(newOwnerID)
-	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &arTxRunner{})
+	svc := service.NewOperatorService(tenants, &extRoleRepo{}, mem, nil, &arTxRunner{}).WithCatalog(&unitOwnerCatalog{})
 	assert.NotPanics(t, func() {
 		_, err := svc.ReassignOwner(context.Background(), uuid.New(), newOwnerID, uuid.New())
 		require.NoError(t, err)
@@ -168,8 +169,8 @@ func TestActiveRoleCodes_ListByUserErrorPropagates(t *testing.T) {
 func TestActiveRoleCodes_ProjectsRoleCodesFromRoles(t *testing.T) {
 	roles := &extRoleRepo{listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
 		return []domain.TenantRole{
-			{RoleCode: domain.RoleTenantOwner},
-			{RoleCode: domain.RoleTenantAdmin},
+			{RoleName: domain.RoleTenantOwner},
+			{RoleName: domain.RoleTenantAdmin},
 		}, nil
 	}}
 	svc := service.NewOperatorService(&invTenantRepo{}, roles, &fakeMembershipRepo{}, nil, &arTxRunner{})

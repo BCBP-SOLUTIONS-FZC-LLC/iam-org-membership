@@ -102,7 +102,8 @@ type groupResolutionResponse struct {
 	} `json:"dept_role_mappings"`
 	TenantRoleMappings []struct {
 		KeycloakGroupName string `json:"keycloak_group_name"`
-		RoleCode          string `json:"role_code"`
+		RoleID            string `json:"role_id"`   // UUID string (ADR-0009)
+		RoleName          string `json:"role_name"` // resolved name from Catalog
 	} `json:"tenant_role_mappings"`
 }
 
@@ -157,7 +158,8 @@ func (c *HTTPClient) ResolveGroups(ctx context.Context, tenantID uuid.UUID, grou
 		res.DeptRoleMappings[i] = port.ResolvedDeptRoleMapping{KeycloakGroupName: d.KeycloakGroupName, RoleCode: domain.DeptRole(d.RoleCode)}
 	}
 	for i, t := range out.TenantRoleMappings {
-		res.TenantRoleMappings[i] = port.ResolvedTenantRoleMapping{KeycloakGroupName: t.KeycloakGroupName, RoleCode: domain.TenantRoleCode(t.RoleCode)}
+		roleID, _ := uuid.Parse(t.RoleID)
+		res.TenantRoleMappings[i] = port.ResolvedTenantRoleMapping{KeycloakGroupName: t.KeycloakGroupName, RoleID: roleID, RoleName: t.RoleName}
 	}
 	return res, nil
 }

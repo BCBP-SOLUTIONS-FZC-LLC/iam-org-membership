@@ -134,17 +134,19 @@ func (f *ptdRoleRepo) ListByUser(context.Context, uuid.UUID, uuid.UUID) ([]domai
 func (f *ptdRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *ptdRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (f *ptdRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *ptdRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) { return 0, nil }
-func (f *ptdRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return f.CountActiveOwners(ctx, tenantID)
+func (f *ptdRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
+}
+func (f *ptdRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (f *ptdRoleRepo) Grant(_ context.Context, r *domain.TenantRole) (*domain.TenantRole, error) {
 	return r, nil
 }
-func (f *ptdRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (f *ptdRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (f *ptdRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
@@ -171,6 +173,9 @@ var _ port.DeptRoleLabelRepository = (*ptdLabelRepo)(nil)
 // every collaborator TrialSignup touches succeeds — except catalogDepts,
 // which the caller controls, so tests can isolate the department
 // fetch/filter behavior via the ptdTenantDeptRepo spy.
+// WithCatalog is required so TrialSignup can resolve the tenant_owner role UUID
+// (without it ownerRoleID returns uuid.Nil and TrialSignup returns
+// ErrCatalogUnavailable instead of proceeding to Grant).
 func buildTrialProvisioningSvc(catalogDepts port.DepartmentCatalogReader) (*service.ProvisioningService, *ptdTenantDeptRepo) {
 	tenantDepts := &ptdTenantDeptRepo{}
 	svc := service.NewProvisioningService(
@@ -178,7 +183,7 @@ func buildTrialProvisioningSvc(catalogDepts port.DepartmentCatalogReader) (*serv
 		&ptdLabelRepo{}, tenantDepts, catalogDepts,
 		&ptdCatalogPlans{},
 		&passthroughTxRunner{}, nil /* cache */, nil, /* rp: unused by TrialSignup */
-	)
+	).WithCatalog(&unitOwnerCatalog{})
 	return svc, tenantDepts
 }
 

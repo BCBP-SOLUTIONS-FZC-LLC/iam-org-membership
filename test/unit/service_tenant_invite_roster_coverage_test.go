@@ -327,6 +327,32 @@ func buildInviteSvcFull(
 	return service.NewInvitationService(inv, mem, nil, nil, tenants, rp, cache, &passthroughTxRunner{}, nil, 7)
 }
 
+// svcgap2TenderRoleCatalog is a RoleCatalogReader that maps uuid.Nil to a
+// tender_admin role with RequiresMFA=false. Used by TestInvite_TOTP_NoElevatedRole
+// to verify that the service does NOT add CONFIGURE_TOTP when the catalog reports
+// no MFA requirement (ADR-0009: catalog path replaces conservative fallback).
+type svcgap2TenderRoleCatalog struct{}
+
+func (c *svcgap2TenderRoleCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return []domain.CatalogRole{
+		{ID: uuid.Nil, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false},
+	}, nil
+}
+func (c *svcgap2TenderRoleCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
+	if roleID == uuid.Nil {
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false}, nil
+	}
+	return nil, nil
+}
+func (c *svcgap2TenderRoleCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
+	if name == domain.RoleTenderAdmin {
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false}, nil
+	}
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*svcgap2TenderRoleCatalog)(nil)
+
 // TestInvite_EmptyEmailAfterNormalize covers line 84-86: req.Email becomes ""
 // after normalisation (all whitespace) → ErrValidation.
 func TestInvite_EmptyEmailAfterNormalize(t *testing.T) {
@@ -358,7 +384,7 @@ func TestInvite_TOTP_TenantAdmin(t *testing.T) {
 	_, err := svc.Invite(context.Background(), uuid.New(), service.InvitationInput{
 		Email:              "admin@example.com",
 		FullName:           "Admin",
-		InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenantAdmin},
+		InitialTenantRoles: []uuid.UUID{uuid.Nil},
 	}, uuid.New())
 	require.NoError(t, err)
 	assert.Contains(t, capturedActions, port.RequiredActionConfigureTOTP,
@@ -407,11 +433,13 @@ func TestInvite_TOTP_NoElevatedRole(t *testing.T) {
 	tenants := &svcgap2InviteTenantRepo{licensedSeats: 10}
 	mem := &svcgap2InviteMemberships{countActive: 0}
 
-	svc := buildInviteSvcFull(inv, mem, tenants, rp, nil)
+	// Provide a catalog that marks uuid.Nil as tender_admin with RequiresMFA=false.
+	// Without a catalog the service would add TOTP conservatively (ADR-0009).
+	svc := buildInviteSvcFull(inv, mem, tenants, rp, nil).WithCatalog(&svcgap2TenderRoleCatalog{})
 	_, err := svc.Invite(context.Background(), uuid.New(), service.InvitationInput{
 		Email:              "tender@example.com",
 		FullName:           "Tender",
-		InitialTenantRoles: []domain.TenantRoleCode{domain.RoleTenderAdmin},
+		InitialTenantRoles: []uuid.UUID{uuid.Nil},
 	}, uuid.New())
 	require.NoError(t, err)
 	assert.NotContains(t, capturedActions, port.RequiredActionConfigureTOTP,
@@ -763,7 +791,7 @@ func TestRemoveUser_WithRequestCtx(t *testing.T) {
 			return nil, nil
 		},
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenderAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenderAdmin}}, nil
 		},
 	}
 	deptMems := &ssDeptMemRepoDM{

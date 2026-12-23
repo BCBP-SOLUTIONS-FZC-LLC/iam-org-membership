@@ -1,9 +1,14 @@
+// Package unit_test — service-level tests for the invitation revoke, add-from-register,
+// and input-validation paths:
+//
+//   - I-3 AddFromRegister: existing active/suspended member → 409 ErrMemberAlreadyExists;
+//     removed member ('left') → re-added via Insert.
+//   - Revoke (PI-6/PI-9): inline Keycloak user deletion is best-effort;
+//     kc_cleanup_pending marker set before the call; marker cleared on success,
+//     kept on failure; no delete when no KC user is recorded.
+//   - Invite full-name length: 512-character limit counts Unicode characters,
+//     not bytes (BUG-5). 300 Arabic characters (600 bytes) pass; 513 fail.
 package unit_test
-
-// Service-level tests for the code-vs-LLD fixes of 2026-11-11 (LLD rev 2.54):
-// I-3 member_already_exists (GAP-24), PI-6 inline Keycloak-user delete on
-// revoke (GAP-17), BUG-5 character count, GAP-21 inactive department skipped
-// by I-10.
 
 import (
 	"context"

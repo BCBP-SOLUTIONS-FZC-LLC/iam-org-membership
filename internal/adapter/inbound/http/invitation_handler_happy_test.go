@@ -159,7 +159,7 @@ func TestInvitationInvite_EmptyEmail(t *testing.T) {
 	svc := service.NewInvitationService(&iahInviteRepo{}, &happyMembershipRepo{}, nil, nil, &happyTenantRepo{}, &happyRPClient{}, happyCacheStub{}, happyTxRunner{}, nil, 7)
 	h := &InvitationHandler{svc: svc}
 
-	body := `{"email":"","full_name":"A","initial_tenant_roles":["tenant_admin"]}`
+	body := `{"email":"","full_name":"A","initial_tenant_roles":["33333333-3333-3333-3333-333333333333"]}`
 	c, w := buildCtx(http.MethodPost, "/", body, tenantOwnerCtx(tenantID))
 	setParams(c, "id", tenantID.String())
 	h.Invite(c)
@@ -175,7 +175,7 @@ func TestInvitationInvite_DuplicateEmail(t *testing.T) {
 	svc := service.NewInvitationService(repo, &happyMembershipRepo{}, nil, nil, &happyTenantRepo{}, &happyRPClient{}, happyCacheStub{}, happyTxRunner{}, nil, 7)
 	h := &InvitationHandler{svc: svc}
 
-	body := `{"email":"dup@x.com","full_name":"A","initial_tenant_roles":["tenant_admin"]}`
+	body := `{"email":"dup@x.com","full_name":"A","initial_tenant_roles":["33333333-3333-3333-3333-333333333333"]}`
 	c, w := buildCtx(http.MethodPost, "/", body, tenantOwnerCtx(tenantID))
 	setParams(c, "id", tenantID.String())
 	h.Invite(c)

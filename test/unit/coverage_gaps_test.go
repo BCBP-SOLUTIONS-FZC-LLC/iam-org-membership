@@ -488,11 +488,11 @@ type countingRoleRepo struct {
 	countErr    error
 }
 
-func (r *countingRoleRepo) CountActiveOwners(_ context.Context, _ uuid.UUID) (int, error) {
+func (r *countingRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
 	return r.countResult, r.countErr
 }
-func (r *countingRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return r.CountActiveOwners(ctx, tenantID)
+func (r *countingRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return r.countResult, r.countErr
 }
 
 // TestMembershipService_ReconcileRoles_LastOwnerStrip_Returns422 verifies the
@@ -510,16 +510,18 @@ func TestMembershipService_ReconcileRoles_LastOwnerStrip_Returns422(t *testing.T
 	}
 
 	// Current roles: [tenant_owner]. Desired: [] (stripping owner).
+	// RoleID must match testOwnerRoleID so ReconcileRoles can find the owner
+	// in the UUID-keyed currentSet when the catalog is wired.
 	roles := &countingRoleRepo{
 		noErrRoleRepo: noErrRoleRepo{
-			roles: []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}},
+			roles: []domain.TenantRole{{RoleID: testOwnerRoleID, RoleName: domain.RoleTenantOwner}},
 		},
 		countResult: 1, // exactly 1 owner → last owner
 	}
 
 	svc := buildMembershipSvcWithTx(memberships, roles)
 
-	_, _, err := svc.ReconcileRoles(context.Background(), tenantID, userID, []domain.TenantRoleCode{}, uuid.New())
+	_, _, err := svc.ReconcileRoles(context.Background(), tenantID, userID, nil, uuid.New())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, domain.ErrLastOwnerRemoval,
 		"TM-8: stripping owner from the last owner must return ErrLastOwnerRemoval")

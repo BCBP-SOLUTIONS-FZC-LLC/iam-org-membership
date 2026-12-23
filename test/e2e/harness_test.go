@@ -59,6 +59,14 @@ const (
 	migratorPassword = "migratorpassword-e2eonly"
 )
 
+// Stable role UUIDs — same as postgres test helpers (helpers_extra_test.go).
+var (
+	e2eOwnerRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000001") // tenant_owner
+	e2eAdminRoleID  = uuid.MustParse("aabb0001-0000-0000-0000-000000000002") // tenant_admin
+	e2eTenderRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000003") // tender_admin
+	e2eMemberRoleID = uuid.MustParse("aabb0001-0000-0000-0000-000000000004") // member
+)
+
 // noopPinger always reports healthy — this harness has no outbox runner
 // and doesn't exercise /readyz, so a real Postgres/Valkey/outbox check
 // isn't needed here.
@@ -118,18 +126,26 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	// service client, which these fakes stand in for).
 	catalogDepts := newFakeCatalogDepartments()
 	catalogPlans := newFakeCatalogPlans()
+	// catalogRoles stands in for the Catalog role registry (ADR-0009 Option C).
+	// Without it ProvisioningService.TrialSignup cannot resolve the
+	// tenant_owner role UUID and I-1 returns 503.
+	catalogRoles := &fakeCatalogRoles{}
 
 	// Services.
-	authzSvc := service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, nil)
-	provisioningSvc := service.NewProvisioningService(tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo, deptRoleLabelRepo, tenantDeptRepo, catalogDepts, catalogPlans, txRunner, nil, rp)
+	authzSvc := service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, nil).WithRoles(catalogRoles)
+	provisioningSvc := service.NewProvisioningService(tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo, deptRoleLabelRepo, tenantDeptRepo, catalogDepts, catalogPlans, txRunner, nil, rp).
+		WithCatalog(catalogRoles)
 	tenantSvc := service.NewTenantService(tenantRepo, nil, rp)
 	deptSvc := service.NewDepartmentService(catalogDepts, tenantDeptRepo, nil)
-	membershipSvc := service.NewMembershipService(membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo, invitationRepo, nil, rp, wf, txRunner, nil)
+	membershipSvc := service.NewMembershipService(membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo, invitationRepo, nil, rp, wf, txRunner, nil).
+		WithCatalog(catalogRoles)
 	deptMemSvc := service.NewDeptMembershipService(deptMemRepo, membershipRepo, tenantDeptRepo, catalogDepts, nil, wf, nil, txRunner)
 	roleLabelSvc := service.NewRoleLabelService(deptRoleLabelRepo, nil)
 	groupMappingSvc := service.NewGroupMappingService(membershipRepo, tenantRoleRepo, deptMemRepo, txRunner, nil, nil)
-	invitationSvc := service.NewInvitationService(invitationRepo, membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo, rp, nil, txRunner, nil, 7)
-	operatorSvc := service.NewOperatorService(tenantRepo, tenantRoleRepo, membershipRepo, nil, txRunner)
+	invitationSvc := service.NewInvitationService(invitationRepo, membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo, rp, nil, txRunner, nil, 7).
+		WithCatalog(catalogRoles)
+	operatorSvc := service.NewOperatorService(tenantRepo, tenantRoleRepo, membershipRepo, nil, txRunner).
+		WithCatalog(catalogRoles)
 
 	// Handlers.
 	tenantH := httpadapter.NewTenantHandler(tenantSvc)
@@ -354,9 +370,9 @@ func (e *e2eEnv) seedOwner(t *testing.T, tenantID uuid.UUID) uuid.UUID {
 		VALUES ($1, $2, $3, 'active')`, membershipID, tenantID, userID)
 	require.NoError(t, err)
 	_, err = e.rawPool.Exec(e.ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-		VALUES ($1, $2, $3, $4, 'tenant_owner', $4)`,
-		uuid.New(), tenantID, membershipID, userID)
+		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+		VALUES ($1, $2, $3, $4, $5, $4)`,
+		uuid.New(), tenantID, membershipID, userID, e2eOwnerRoleID)
 	require.NoError(t, err)
 	return userID
 }
@@ -537,6 +553,46 @@ func (f *fakeCatalogPlans) PlanByCode(_ context.Context, code domain.TenantPlan)
 }
 
 var _ port.PlanCatalogReader = (*fakeCatalogPlans)(nil)
+
+// fakeCatalogRoles is an in-memory stand-in for the Catalog role registry
+// (ADR-0009 Option C). Seeded with the four platform-default role UUIDs so
+// ProvisioningService.TrialSignup, MembershipService.ReconcileRoles and
+// InvitationService can resolve tenant_owner / tender_admin UUIDs without a
+// real Catalog service running.
+type fakeCatalogRoles struct{}
+
+func (f *fakeCatalogRoles) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return f.platformDefaults(), nil
+}
+
+func (f *fakeCatalogRoles) RoleByID(_ context.Context, _ uuid.UUID, roleID uuid.UUID) (*domain.CatalogRole, error) {
+	for _, r := range f.platformDefaults() {
+		if r.ID == roleID {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeCatalogRoles) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
+	for _, r := range f.platformDefaults() {
+		if r.Name == name {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeCatalogRoles) platformDefaults() []domain.CatalogRole {
+	return []domain.CatalogRole{
+		{ID: e2eOwnerRoleID, Name: domain.RoleTenantOwner, DisplayName: "Owner", IsActive: true},
+		{ID: e2eAdminRoleID, Name: domain.RoleTenantAdmin, DisplayName: "Admin", IsActive: true},
+		{ID: e2eTenderRoleID, Name: domain.RoleTenderAdmin, DisplayName: "Tender Admin", IsActive: true},
+		{ID: e2eMemberRoleID, Name: domain.RoleMember, DisplayName: "Member", IsActive: true},
+	}
+}
+
+var _ port.RoleCatalogReader = (*fakeCatalogRoles)(nil)
 
 // unmarshalBody decodes response bytes into v, failing the test on error.
 func unmarshalBody(t *testing.T, body []byte, v any) {

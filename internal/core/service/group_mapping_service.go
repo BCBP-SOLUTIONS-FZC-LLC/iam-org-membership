@@ -64,8 +64,8 @@ const (
 
 // JITResult is the response envelope for I-10.
 type JITResult struct {
-	AssignedDepts      []uuid.UUID             `json:"assigned_depts"`
-	GrantedTenantRoles []domain.TenantRoleCode `json:"granted_tenant_roles"`
+	AssignedDepts      []uuid.UUID `json:"assigned_depts"`
+	GrantedTenantRoles []uuid.UUID `json:"granted_tenant_roles"` // Catalog role UUIDs (ADR-0009)
 	// SkippedDepts lists mapped departments that were not assigned because
 	// they are not active for the tenant (TD-6, GAP-21). Omitted when empty.
 	SkippedDepts []uuid.UUID `json:"skipped_depts,omitempty"`
@@ -147,16 +147,18 @@ func (s *GroupMappingService) AssignFromGroups(ctx context.Context, tenantID, us
 		}
 	}
 
-	// Resolve tenant roles: matched role_codes.
-	tenantRoleDedup := map[domain.TenantRoleCode]struct{}{}
+	// Resolve tenant roles: matched role UUIDs (ADR-0009).
+	tenantRoleDedup := map[uuid.UUID]struct{}{}
+	roleIDToName := map[uuid.UUID]string{}
 	for _, tr := range trMaps {
 		if _, ok := groupSet[tr.KeycloakGroupName]; !ok {
 			continue
 		}
-		if tr.RoleCode == domain.RoleMember {
+		if tr.RoleName == domain.RoleMember {
 			continue // TR-7: member is derived, GTRM-6 CHECK enforces at DB
 		}
-		tenantRoleDedup[tr.RoleCode] = struct{}{}
+		tenantRoleDedup[tr.RoleID] = struct{}{}
+		roleIDToName[tr.RoleID] = tr.RoleName
 	}
 
 	// Find the user's membership (required for FK/audit).
@@ -234,28 +236,29 @@ func (s *GroupMappingService) AssignFromGroups(ctx context.Context, tenantID, us
 		if lerr != nil {
 			return lerr
 		}
-		held := map[domain.TenantRoleCode]struct{}{}
+		held := map[uuid.UUID]struct{}{}
 		for _, tr := range existing {
-			held[tr.RoleCode] = struct{}{}
+			held[tr.RoleID] = struct{}{}
 		}
-		for code := range tenantRoleDedup {
-			if _, alreadyHeld := held[code]; alreadyHeld {
+		for roleID := range tenantRoleDedup {
+			if _, alreadyHeld := held[roleID]; alreadyHeld {
 				continue
 			}
+			roleName := roleIDToName[roleID]
 			granted, gerr := s.roles.Grant(txCtx, &domain.TenantRole{
 				TenantID: tenantID, UserID: userID,
-				TenantMembershipID: mem.ID, RoleCode: code, GrantedBy: uuid.Nil,
+				TenantMembershipID: mem.ID, RoleID: roleID, RoleName: roleName, GrantedBy: uuid.Nil,
 			})
 			if gerr != nil {
 				return gerr
 			}
-			res.GrantedTenantRoles = append(res.GrantedTenantRoles, granted.RoleCode)
+			res.GrantedTenantRoles = append(res.GrantedTenantRoles, granted.RoleID)
 			if pub != nil {
 				if err := pub.Enqueue(txCtx, &domain.DomainEvent{
 					Type: domain.EventTenantRoleGranted, TenantID: tenantID,
 					Subject: userID.String(), Actor: "iam-system",
 					Data: domain.TenantRoleGrantedPayload{
-						UserID: userID, TenantID: tenantID, RoleCode: granted.RoleCode, ActorID: uuid.Nil,
+						UserID: userID, TenantID: tenantID, RoleID: granted.RoleID, RoleName: granted.RoleName, ActorID: uuid.Nil,
 					},
 				}); err != nil {
 					return err
@@ -321,7 +324,7 @@ func (s *GroupMappingService) resolveMappings(ctx context.Context, tenantID uuid
 	}
 	tr := make([]domain.GroupTenantRoleMapping, len(res.TenantRoleMappings))
 	for i, t := range res.TenantRoleMappings {
-		tr[i] = domain.GroupTenantRoleMapping{TenantID: tenantID, KeycloakGroupName: t.KeycloakGroupName, RoleCode: t.RoleCode}
+		tr[i] = domain.GroupTenantRoleMapping{TenantID: tenantID, KeycloakGroupName: t.KeycloakGroupName, RoleID: t.RoleID, RoleName: t.RoleName}
 	}
 	s.setCachedResolution(ctx, tenantID, dm, dr, tr)
 	return dm, dr, tr

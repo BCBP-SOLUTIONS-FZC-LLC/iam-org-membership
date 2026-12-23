@@ -87,19 +87,19 @@ func (f *ruRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) 
 	return nil, nil
 }
 
-func (f *ruRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (f *ruRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *ruRoleRepo) CountActiveOwners(ctx context.Context, tenantID uuid.UUID) (int, error) {
+func (f *ruRoleRepo) CountActiveOwners(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
 	return f.countActiveOwnersFn(ctx, tenantID)
 }
-func (f *ruRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return f.CountActiveOwners(ctx, tenantID)
+func (f *ruRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID, ownerRoleID uuid.UUID) (int, error) {
+	return f.CountActiveOwners(ctx, tenantID, ownerRoleID)
 }
 func (f *ruRoleRepo) Grant(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *ruRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (f *ruRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (f *ruRoleRepo) SoftDeleteAllForUser(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.TenantRole, error) {
@@ -153,11 +153,15 @@ func (r *ruRPClient) ResetMFA(context.Context, uuid.UUID, uuid.UUID) error { ret
 
 // buildRemoveUserSvc wires MembershipService with the RemoveUser
 // collaborators only. All others stay nil.
+// WithCatalog is required so lastOwnerGuard can resolve the tenant_owner UUID
+// (without it ownerRoleID returns uuid.Nil and the guard returns
+// ErrCatalogUnavailable instead of proceeding to CountActiveOwners).
 func buildRemoveUserSvc(
 	m port.MembershipRepository, r port.TenantRoleRepository, dm port.DeptMembershipRepository,
 	rp port.RealmProvisionerClient, wf port.WorkflowClient, tr port.TxRunner,
 ) *service.MembershipService {
-	return service.NewMembershipService(m, r, dm, &port.TenantRepositoryNoop{}, nil, nil, rp, wf, tr, nil)
+	return service.NewMembershipService(m, r, dm, &port.TenantRepositoryNoop{}, nil, nil, rp, wf, tr, nil).
+		WithCatalog(&unitOwnerCatalog{})
 }
 
 // happyRemoveUserFakes returns fakes primed for a fully-successful cascade.
@@ -183,11 +187,11 @@ func setupHappyRemoveUser(t *testing.T, tenantID, userID uuid.UUID) *removeUserS
 	}
 	r := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) { return 0, nil },
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 	}
 	dm := &ruDeptMemRepo{
@@ -251,7 +255,7 @@ func TestMembership_RemoveUser_LastOwnerRefused(t *testing.T) {
 	}
 	r := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		countActiveOwnersFn: func(context.Context, uuid.UUID) (int, error) {
 			return 1, nil
@@ -280,7 +284,7 @@ func TestMembership_RemoveUser_OwnerWithOtherOwnersProceeds(t *testing.T) {
 	}
 	r := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		countActiveOwnersFn:    func(context.Context, uuid.UUID) (int, error) { return 3, nil },
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) { return nil, nil },
@@ -414,7 +418,7 @@ func TestMembership_RemoveUser_SelfRemovalAsAdmin(t *testing.T) {
 	}
 	r := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantAdmin}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantAdmin}}, nil
 		},
 		countActiveOwnersFn:    func(context.Context, uuid.UUID) (int, error) { return 3, nil },
 		softDeleteAllForUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) { return nil, nil },
@@ -458,7 +462,7 @@ func TestMembership_RemoveUser_ConcurrentOwnerDropSecondRequestSees1(t *testing.
 	}
 	r := &ruRoleRepo{
 		listByUserFn: func(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {
-			return []domain.TenantRole{{RoleCode: domain.RoleTenantOwner}}, nil
+			return []domain.TenantRole{{RoleName: domain.RoleTenantOwner}}, nil
 		},
 		// Inside the FOR UPDATE lock the count has dropped to 1 — simulates the
 		// concurrent first request already committed its owner-removal.

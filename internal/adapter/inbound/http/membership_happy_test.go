@@ -37,7 +37,7 @@ func TestMembershipList_Success_200(t *testing.T) {
 		}, nil
 	}}
 	roles := &mhRoleRepo{listByUserFn: func(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
-		return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenantAdmin}}, nil
+		return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleName: domain.RoleTenantAdmin}}, nil
 	}}
 	svc := service.NewMembershipService(mem, roles, &drhDeptMemRepo{}, &happyTenantRepo{}, &iahInviteRepo{}, happyCacheStub{}, &happyRPClient{}, &drhWorkflowClient{}, happyTxRunner{}, nil)
 	h := &MembershipHandler{svc: svc}
@@ -85,7 +85,7 @@ func TestMembershipGet_Success_200(t *testing.T) {
 		return &domain.TenantMembership{ID: uuid.New(), TenantID: tid, UserID: uid, Status: domain.MembershipActive, RecordVersion: 1}, nil
 	}}
 	roles := &mhRoleRepo{listByUserFn: func(_ context.Context, tid, uid uuid.UUID) ([]domain.TenantRole, error) {
-		return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleCode: domain.RoleTenantAdmin}}, nil
+		return []domain.TenantRole{{TenantID: tid, UserID: uid, RoleName: domain.RoleTenantAdmin}}, nil
 	}}
 	svc := service.NewMembershipService(mem, roles, &drhDeptMemRepo{}, &happyTenantRepo{}, &iahInviteRepo{}, happyCacheStub{}, &happyRPClient{}, &drhWorkflowClient{}, happyTxRunner{}, nil)
 	h := &MembershipHandler{svc: svc}
@@ -205,19 +205,19 @@ func (f *mhRoleRepo) ListByUser(ctx context.Context, tid, uid uuid.UUID) ([]doma
 func (f *mhRoleRepo) ListByUsers(_ context.Context, _ uuid.UUID, _ []uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *mhRoleRepo) ListByRole(context.Context, uuid.UUID, domain.TenantRoleCode) ([]domain.TenantRole, error) {
+func (f *mhRoleRepo) ListByRoleID(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *mhRoleRepo) CountActiveOwners(context.Context, uuid.UUID) (int, error) {
+func (f *mhRoleRepo) CountActiveOwners(_ context.Context, _, _ uuid.UUID) (int, error) {
 	return 0, nil
 }
-func (f *mhRoleRepo) CountActiveOwnersActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	return f.CountActiveOwners(ctx, tenantID)
+func (f *mhRoleRepo) CountActiveOwnersActive(_ context.Context, _, _ uuid.UUID) (int, error) {
+	return 0, nil
 }
 func (f *mhRoleRepo) Grant(context.Context, *domain.TenantRole) (*domain.TenantRole, error) {
 	return nil, nil
 }
-func (f *mhRoleRepo) Revoke(context.Context, uuid.UUID, uuid.UUID, domain.TenantRoleCode) (*domain.TenantRole, error) {
+func (f *mhRoleRepo) Revoke(_ context.Context, _, _, _ uuid.UUID) (*domain.TenantRole, error) {
 	return nil, nil
 }
 func (f *mhRoleRepo) SoftDeleteAllForUser(context.Context, uuid.UUID, uuid.UUID) ([]domain.TenantRole, error) {

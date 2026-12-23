@@ -15,11 +15,27 @@ import (
 	"testing"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/service"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// mcEmptyCatalog is a RoleCatalogReader that returns no roles so any UUID is unknown.
+type mcEmptyCatalog struct{}
+
+func (*mcEmptyCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
+	return nil, nil
+}
+func (*mcEmptyCatalog) RoleByID(_ context.Context, _, _ uuid.UUID) (*domain.CatalogRole, error) {
+	return nil, nil
+}
+func (*mcEmptyCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, _ string) (*domain.CatalogRole, error) {
+	return nil, nil
+}
+
+var _ port.RoleCatalogReader = (*mcEmptyCatalog)(nil)
 
 // ── P7-REACTIVATE-01: reactivate does NOT call RP or Workflow ─────────
 
@@ -80,9 +96,9 @@ func TestReconcileRoles_UnknownRole_Rejected(t *testing.T) {
 			return &domain.TenantMembership{ID: uuid.New()}, nil
 		},
 	}
-	svc := buildMembershipSvc(m, nil, nil, nil, nil, nil)
+	svc := buildMembershipSvc(m, nil, nil, nil, nil, nil).WithCatalog(&mcEmptyCatalog{})
 	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{"superman"}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 
 	var de *domain.DomainError
 	require.ErrorAs(t, err, &de)
@@ -102,7 +118,7 @@ func TestReconcileRoles_TargetNotMember_Returns404(t *testing.T) {
 	}
 	svc := buildMembershipSvc(m, nil, nil, nil, nil, nil)
 	_, _, err := svc.ReconcileRoles(context.Background(), uuid.New(), uuid.New(),
-		[]domain.TenantRoleCode{domain.RoleTenantAdmin}, uuid.New())
+		[]uuid.UUID{uuid.New()}, uuid.New())
 	assert.ErrorIs(t, err, domain.ErrMemberNotFound)
 }
 

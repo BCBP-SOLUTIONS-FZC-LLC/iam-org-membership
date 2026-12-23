@@ -305,11 +305,11 @@ func TestInviteWithOwnerRoleFromNonOwner(t *testing.T) {
 
 	// Grant tender_admin (may invite, cannot grant tenant_owner via §10.4).
 	_, err := e.rawPool.Exec(e.ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-		SELECT $1, $2, tm.id, $3, 'tender_admin', $3
+		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+		SELECT $1, $2, tm.id, $3, $4, $3
 		FROM tenant_memberships tm
 		WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-		uuid.New(), tenantID, inviter)
+		uuid.New(), tenantID, inviter, e2eTenderRoleID)
 	require.NoError(t, err)
 
 	code, _, body := e.do(t, reqOpts{
@@ -319,7 +319,7 @@ func TestInviteWithOwnerRoleFromNonOwner(t *testing.T) {
 		body: map[string]any{
 			"email":                "tamper002@example.com",
 			"full_name":            "Tamper Test",
-			"initial_tenant_roles": []string{"tenant_owner"},
+			"initial_tenant_roles": []string{e2eOwnerRoleID.String()},
 		},
 	})
 	// Must NOT succeed silently — either reject (403/422) or drop the
@@ -344,7 +344,7 @@ func TestBodyActorIgnored(t *testing.T) {
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 		headers: ownerHeaders(realOwner, tenantID),
 		body: map[string]any{
-			"roles":    []string{"tender_admin"},
+			"roles":    []string{e2eTenderRoleID.String()},
 			"actor_id": fakeActor.String(), // stray field — must be ignored
 		},
 	})
@@ -354,8 +354,8 @@ func TestBodyActorIgnored(t *testing.T) {
 	// not the fake actor.
 	var grantedBy uuid.UUID
 	require.NoError(t, e.rawPool.QueryRow(e.ctx,
-		`SELECT granted_by FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_code = 'tender_admin'`,
-		tenantID, target).Scan(&grantedBy))
+		`SELECT granted_by FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3`,
+		tenantID, target, e2eTenderRoleID).Scan(&grantedBy))
 	assert.Equal(t, realOwner, grantedBy,
 		"P14-TAMPER-003: granted_by must be the gateway identity, not the body-supplied actor")
 	assert.NotEqual(t, fakeActor, grantedBy,
@@ -374,17 +374,17 @@ func TestTenderAdminCannotGrantOwnerViaReconcile(t *testing.T) {
 	target := e.seedActiveMember(t, tenantID)
 
 	_, err := e.rawPool.Exec(e.ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-		SELECT $1, $2, tm.id, $3, 'tender_admin', $3
+		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+		SELECT $1, $2, tm.id, $3, $4, $3
 		FROM tenant_memberships tm WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-		uuid.New(), tenantID, elevator)
+		uuid.New(), tenantID, elevator, e2eTenderRoleID)
 	require.NoError(t, err)
 
 	code, _, body := e.do(t, reqOpts{
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 		headers: gatewayHeaders(elevator, tenantID, "tender_admin"),
-		body:    map[string]any{"roles": []string{"tenant_owner"}},
+		body:    map[string]any{"roles": []string{e2eOwnerRoleID.String()}},
 	})
 	assert.Equal(t, http.StatusForbidden, code,
 		"P14-PRIV-001: tender_admin must not grant tenant_owner via reconcile (got %d body=%s)", code, string(body))
@@ -403,21 +403,21 @@ func TestTenantAdminCannotGrantAdminRolesViaReconcile(t *testing.T) {
 	target := e.seedActiveMember(t, tenantID)
 
 	_, err := e.rawPool.Exec(e.ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-		SELECT $1, $2, tm.id, $3, 'tenant_admin', $3
+		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+		SELECT $1, $2, tm.id, $3, $4, $3
 		FROM tenant_memberships tm WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-		uuid.New(), tenantID, admin)
+		uuid.New(), tenantID, admin, e2eAdminRoleID)
 	require.NoError(t, err)
 
-	for _, role := range []string{"tenant_admin", "tenant_owner"} {
+	for _, roleID := range []string{e2eAdminRoleID.String(), e2eOwnerRoleID.String()} {
 		code, _, body := e.do(t, reqOpts{
 			method:  http.MethodPut,
 			path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 			headers: gatewayHeaders(admin, tenantID, "tenant_admin"),
-			body:    map[string]any{"roles": []string{role}},
+			body:    map[string]any{"roles": []string{roleID}},
 		})
 		assert.Equal(t, http.StatusForbidden, code,
-			"tenant_admin must not grant %s via reconcile (got %d body=%s)", role, code, string(body))
+			"tenant_admin must not grant %s via reconcile (got %d body=%s)", roleID, code, string(body))
 	}
 
 	var n int
@@ -440,10 +440,10 @@ func TestTenantAdminCannotSuspendOrRemovePrivilegedMember(t *testing.T) {
 	target := e.seedActiveMember(t, tenantID)
 	for _, u := range []uuid.UUID{admin, target} {
 		_, err := e.rawPool.Exec(e.ctx, `
-			INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-			SELECT $1, $2, tm.id, $3, 'tenant_admin', $3
+			INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+			SELECT $1, $2, tm.id, $3, $4, $3
 			FROM tenant_memberships tm WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-			uuid.New(), tenantID, u)
+			uuid.New(), tenantID, u, e2eAdminRoleID)
 		require.NoError(t, err)
 	}
 	var rv int64
@@ -490,7 +490,7 @@ func TestMemberCannotSelfElevate(t *testing.T) {
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + member.String() + "/roles",
 		headers: gatewayHeaders(member, tenantID, ""), // no elevated role
-		body:    map[string]any{"roles": []string{"tender_admin"}},
+		body:    map[string]any{"roles": []string{e2eTenderRoleID.String()}},
 	})
 	assert.Equal(t, http.StatusForbidden, code,
 		"P14-PRIV-002: unprivileged member must not self-elevate (got %d body=%s)", code, string(body))
@@ -568,7 +568,7 @@ func TestCrossTenantRoleReconcileRejected(t *testing.T) {
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantB.String() + "/members/" + targetInB.String() + "/roles",
 		headers: ownerHeaders(userA, tenantA),
-		body:    map[string]any{"roles": []string{"tender_admin"}},
+		body:    map[string]any{"roles": []string{e2eTenderRoleID.String()}},
 	})
 	assert.Equal(t, http.StatusForbidden, code,
 		"P14-CT-004: cross-tenant role reconcile must 403 (got %d body=%s)", code, string(body))

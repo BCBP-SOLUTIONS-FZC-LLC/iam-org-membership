@@ -194,8 +194,8 @@ func TestInternalProvisionTenant(t *testing.T) {
 		tenantID, ownerID).Scan(&dmCount))
 	assert.Equal(t, 1, dmCount, "P13-FLOW-006: owner membership created")
 	require.NoError(t, e.rawPool.QueryRow(e.ctx,
-		`SELECT count(*) FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_code = 'tenant_owner'`,
-		tenantID, ownerID).Scan(&trCount))
+		`SELECT count(*) FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3`,
+		tenantID, ownerID, e2eOwnerRoleID).Scan(&trCount))
 	assert.Equal(t, 1, trCount, "P13-FLOW-006: tenant_owner role granted")
 	require.NoError(t, e.rawPool.QueryRow(e.ctx,
 		`SELECT count(*) FROM dept_role_labels WHERE tenant_id = $1`, tenantID).Scan(&rlCount))
@@ -224,23 +224,23 @@ func TestReconcileRoles(t *testing.T) {
 		method:  http.MethodPut,
 		path:    "/api/v1/tenants/" + tenantID.String() + "/members/" + target.String() + "/roles",
 		headers: ownerHeaders(owner, tenantID),
-		body:    map[string]any{"roles": []string{"tender_admin"}},
+		body:    map[string]any{"roles": []string{e2eTenderRoleID.String()}},
 	})
 	require.Contains(t, []int{http.StatusOK, http.StatusNoContent}, code,
 		"P13-FLOW-007: reconcile must succeed (got %d body=%s)", code, string(body))
 
-	var got []string
+	var got []uuid.UUID
 	rows, err := e.rawPool.Query(e.ctx,
-		`SELECT role_code FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 ORDER BY role_code`,
+		`SELECT role_id FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL ORDER BY role_id`,
 		tenantID, target)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
-		var rc string
-		require.NoError(t, rows.Scan(&rc))
-		got = append(got, rc)
+		var rid uuid.UUID
+		require.NoError(t, rows.Scan(&rid))
+		got = append(got, rid)
 	}
-	assert.Equal(t, []string{"tender_admin"}, got,
+	assert.Equal(t, []uuid.UUID{e2eTenderRoleID}, got,
 		"P13-FLOW-007: tenant_roles must contain exactly the reconciled set")
 }
 
@@ -307,7 +307,9 @@ func TestSessionContextMatchesI8(t *testing.T) {
 	unmarshalBody(t, body, &sc)
 
 	assert.Equal(t, tenantID.String(), sc["tenant_id"])
-	assert.Equal(t, i8["roles"], sc["roles"], "x-tenant-roles source")
+	// I-8 roles is now []TenantRoleView objects (ADR-0009); P-35 roles is []string
+	// (role names). Use the backward-compat role_names field from I-8 to compare.
+	assert.Equal(t, i8["role_names"], sc["roles"], "x-tenant-roles source")
 	assert.Equal(t, i8["plan"], sc["plan"], "x-plan source")
 	assert.Equal(t, i8["feature_flags"], sc["feature_flags"], "x-feature-flags source (tenant not read-only)")
 	assert.Equal(t, i8["read_only"], sc["read_only"])

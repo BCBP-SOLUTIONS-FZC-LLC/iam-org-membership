@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // MembershipRepository owns tenant_memberships (§16 A14 — lifecycle only,
@@ -32,7 +31,7 @@ func NewMembershipRepository(pool *pgcommon.Pool) *MembershipRepository {
 
 const membershipCols = `id, tenant_id, user_id, status, record_version, created_at, updated_at, deleted_at`
 
-func scanMembership(row pgx.Row) (*domain.TenantMembership, error) {
+func scanMembership(row pgcommon.Row) (*domain.TenantMembership, error) {
 	var m domain.TenantMembership
 	var status string
 	if err := row.Scan(&m.ID, &m.TenantID, &m.UserID, &status, &m.RecordVersion, &m.CreatedAt, &m.UpdatedAt, &m.DeletedAt); err != nil {
@@ -50,8 +49,8 @@ func (r *MembershipRepository) List(ctx context.Context, tenantID uuid.UUID, cur
 		limit = 50
 	}
 	var out []domain.TenantMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
-		var rows pgx.Rows
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
+		var rows pgcommon.Rows
 		var err error
 		if cursor == nil {
 			rows, err = tx.Query(ctx, `
@@ -98,11 +97,11 @@ func (r *MembershipRepository) List(ctx context.Context, tenantID uuid.UUID, cur
 
 func (r *MembershipRepository) FindByUserID(ctx context.Context, tenantID, userID uuid.UUID) (*domain.TenantMembership, error) {
 	var out *domain.TenantMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `SELECT `+membershipCols+` FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL AND status <> 'left'`, tenantID, userID)
 		m, err := scanMembership(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return domain.NewError(domain.ErrMemberNotFound, "member not found")
 			}
 			return err
@@ -128,7 +127,7 @@ func (r *MembershipRepository) Insert(ctx context.Context, tm *domain.TenantMemb
 		tm.ID = uuid.New()
 	}
 	var out *domain.TenantMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			INSERT INTO tenant_memberships (id, tenant_id, user_id, status)
 			VALUES ($1, $2, $3, $4)
@@ -137,7 +136,7 @@ func (r *MembershipRepository) Insert(ctx context.Context, tm *domain.TenantMemb
 			RETURNING `+membershipCols,
 			tm.ID, tm.TenantID, tm.UserID, string(tm.Status))
 		created, err := scanMembership(row)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !errors.Is(err, pgcommon.ErrNoRows) {
 			return err
 		}
 		if created != nil {
@@ -152,7 +151,7 @@ func (r *MembershipRepository) Insert(ctx context.Context, tm *domain.TenantMemb
 			RETURNING `+membershipCols,
 			tm.TenantID, tm.UserID, string(tm.Status))
 		back, rerr := scanMembership(reactivated)
-		if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
+		if rerr != nil && !errors.Is(rerr, pgcommon.ErrNoRows) {
 			return rerr
 		}
 		if back != nil {
@@ -175,7 +174,7 @@ func (r *MembershipRepository) Insert(ctx context.Context, tm *domain.TenantMemb
 
 func (r *MembershipRepository) SetStatus(ctx context.Context, tenantID, userID uuid.UUID, status domain.MembershipStatus, expectedVersion int64) (*domain.TenantMembership, error) {
 	var out *domain.TenantMembership
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		row := tx.QueryRow(ctx, `
 			UPDATE tenant_memberships SET status = $3
 			WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL AND status <> 'left' AND record_version = $4
@@ -183,7 +182,7 @@ func (r *MembershipRepository) SetStatus(ctx context.Context, tenantID, userID u
 			tenantID, userID, string(status), expectedVersion)
 		m, err := scanMembership(row)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgcommon.ErrNoRows) {
 				return r.probeMembership(ctx, tx, tenantID, userID)
 			}
 			return err
@@ -198,7 +197,7 @@ func (r *MembershipRepository) SetStatus(ctx context.Context, tenantID, userID u
 // deleted_at=now(). Normal removal (P-8) does not use it — it sets
 // status='left' through SetStatus and keeps deleted_at NULL (TM-4/TM-5).
 func (r *MembershipRepository) SoftDelete(ctx context.Context, tenantID, userID uuid.UUID, expectedVersion int64) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		cmd, err := tx.Exec(ctx, `
 			UPDATE tenant_memberships SET deleted_at = now(), status = 'left'
 			WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL AND record_version = $3`,
@@ -218,7 +217,7 @@ var _ port.LeftMembershipEraser = (*MembershipRepository)(nil)
 // MarkLeftMembershipDeleted stamps deleted_at on a row P-8 already marked
 // 'left', when I-5 reports the identity deleted (§15.2.2). Idempotent.
 func (r *MembershipRepository) MarkLeftMembershipDeleted(ctx context.Context, tenantID, userID uuid.UUID) error {
-	return withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	return withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE tenant_memberships SET deleted_at = now()
 			WHERE tenant_id = $1 AND user_id = $2 AND status = 'left' AND deleted_at IS NULL`,
@@ -229,7 +228,7 @@ func (r *MembershipRepository) MarkLeftMembershipDeleted(ctx context.Context, te
 
 func (r *MembershipRepository) CountActive(ctx context.Context, tenantID uuid.UUID) (int, error) {
 	var n int
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT count(*) FROM tenant_memberships
 			WHERE tenant_id = $1 AND deleted_at IS NULL AND status = 'active'`, tenantID).Scan(&n)
@@ -239,7 +238,7 @@ func (r *MembershipRepository) CountActive(ctx context.Context, tenantID uuid.UU
 
 func (r *MembershipRepository) ListActiveUserIDs(ctx context.Context, tenantID uuid.UUID) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT user_id FROM tenant_memberships WHERE tenant_id = $1 AND deleted_at IS NULL AND status <> 'left'`,
 			tenantID)
@@ -259,11 +258,11 @@ func (r *MembershipRepository) ListActiveUserIDs(ctx context.Context, tenantID u
 	return ids, err
 }
 
-func (r *MembershipRepository) probeMembership(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) error {
+func (r *MembershipRepository) probeMembership(ctx context.Context, tx pgcommon.Tx, tenantID, userID uuid.UUID) error {
 	var currentVersion int64
 	err := tx.QueryRow(ctx, `SELECT record_version FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL AND status <> 'left'`, tenantID, userID).Scan(&currentVersion)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgcommon.ErrNoRows) {
 			return domain.NewError(domain.ErrMemberNotFound, "member not found")
 		}
 		return err
@@ -280,10 +279,10 @@ var _ port.TenantRosterReader = (*MembershipRepository)(nil)
 // per member regardless of how many roles or departments a user has.
 func (r *MembershipRepository) ListRoster(ctx context.Context, tenantID uuid.UUID) ([]domain.RosterMember, error) {
 	var out []domain.RosterMember
-	err := withPool(ctx, r.pool, func(tx pgx.Tx) error {
+	err := withPool(ctx, r.pool, func(tx pgcommon.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT tm.user_id,
-			       COALESCE((SELECT array_agg(tr.role_code::text ORDER BY tr.role_code::text)
+			       COALESCE((SELECT array_agg(tr.role_id::text ORDER BY tr.role_id::text)
 			                   FROM tenant_roles tr
 			                  WHERE tr.tenant_id = tm.tenant_id AND tr.user_id = tm.user_id
 			                    AND tr.deleted_at IS NULL), '{}'::text[]),
@@ -304,9 +303,13 @@ func (r *MembershipRepository) ListRoster(ctx context.Context, tenantID uuid.UUI
 			if err := rows.Scan(&m.UserID, &roles, &depts); err != nil {
 				return err
 			}
-			m.Roles = make([]domain.TenantRoleCode, len(roles))
-			for i, rc := range roles {
-				m.Roles[i] = domain.TenantRoleCode(rc)
+			m.Roles = make([]uuid.UUID, 0, len(roles))
+			for _, rc := range roles {
+				id, perr := uuid.Parse(rc)
+				if perr != nil {
+					continue // skip malformed role UUIDs; self-heals on next refresh
+				}
+				m.Roles = append(m.Roles, id)
 			}
 			m.DepartmentIDs = make([]uuid.UUID, 0, len(depts))
 			for _, d := range depts {

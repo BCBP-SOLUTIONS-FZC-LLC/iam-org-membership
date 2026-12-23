@@ -114,6 +114,7 @@ spec:
     # Tender Service — I-20 GET */departments, I-22 GET */owner-contact (CD-19).
     # notPaths excludes the public /api/v1/tenants/* surface so suffix matches
     # only the internal /api/v1/internal/tenants/:id/* routes.
+    # I-19 GET */eligibility is Workflow-only (see workflowCallers rule below).
     - from:
         - source:
             namespaces:
@@ -175,9 +176,9 @@ spec:
     {{- end }}
     {{- if .Values.notificationCallers.enabled }}
     # Notification (notification-router SA in notification) — C-IAM-5 members,
-    # I-17 plan-context, I-9 locale, I-8 memberships; GET only (C-IAM-12).
-    # App layer: notification-system principal, notificationSystemAllowedRoutes
-    # (same four routes, rev 2.74).
+    # I-17 plan-context, I-9 locale, I-8 memberships, and new list-by-role endpoint
+    # (ADR-0009: GET */roles/*/members for Director/MD approval routing); GET only.
+    # App layer: notification-system principal, notificationSystemAllowedRoutes (rev 2.74).
     # Admitted by principal, not namespace: notification-api and
     # notification-dispatcher share the namespace and get nothing. notPaths keep
     # the public P-4 (/api/v1/tenants/:id/members) and operator O-10
@@ -195,6 +196,10 @@ spec:
             methods: ["GET"]
             paths: ["*/memberships"]
             notPaths: ["/api/v1/tenants/*"]
+        - operation:
+            methods: ["GET"]
+            paths: ["*/roles/*/members"]
+            notPaths: ["/api/v1/tenants/*", "/api/v1/operator/*"]
     {{- end }}
     {{- if .Values.ingestionCaller.enabled }}
     # LLM Ingestion (llm-ingestion SA in llm-ingestion) — I-17 GET */plan-context
