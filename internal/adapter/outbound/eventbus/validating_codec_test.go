@@ -2,6 +2,7 @@ package eventbus
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -150,4 +151,16 @@ func TestValidatingCodec_Validate_ConsumedSchema_Enforced(t *testing.T) {
 	err = c.Validate("TenantSeatsChanged", []byte(`{}`))
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNoSchema, "a violation must be distinguishable from a missing schema")
+}
+
+// TestValidatingCodec_Decode_DelegatesToInner covers the Decode method
+// (ADR-0009 events.Codec compliance) — it delegates to the inner codec.
+func TestValidatingCodec_Decode_DelegatesToInner(t *testing.T) {
+	c, err := NewValidatingCodec(NoopCodec{})
+	require.NoError(t, err)
+	payload := []byte(`{"role_id":"aabb0001-0000-0000-0000-000000000001"}`)
+	got, err := c.Decode(context.Background(), "TenantRoleGranted", payload)
+	require.NoError(t, err)
+	// NoopCodec returns the bytes as-is; Decode just passes them through.
+	assert.Equal(t, json.RawMessage(payload), got)
 }
