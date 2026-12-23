@@ -584,7 +584,7 @@ func newTestTenant(t *testing.T, e *apiTestEnv) *testTenant {
 	suspRV := e.addMember(t, tt.TenantID, tt.SuspendedID, "susp@test.com", "Suspended")
 
 	// Grant admin role
-	e.grantRole(t, tt.TenantID, tt.OwnerID, tt.AdminID, []string{"tenant_admin"}, adminRV)
+	e.grantRole(t, tt.TenantID, tt.OwnerID, tt.AdminID, []string{ScenarioAdminRoleID.String()}, adminRV)
 
 	// Confirm member record_version (after potential role reconcile)
 	_ = memberRV

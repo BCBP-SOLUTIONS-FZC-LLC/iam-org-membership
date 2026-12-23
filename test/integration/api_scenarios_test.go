@@ -411,19 +411,21 @@ func TestAPIScenarios_IUM_I8_Memberships(t *testing.T) {
 			"", isSys(tt.TenantID))
 		defer func() { _ = resp.Body.Close() }()
 		b := assertStatus(t, resp, http.StatusOK)
-		roles, _ := b["roles"].([]any)
-		require.Contains(t, roles, "tenant_owner", "owner must have tenant_owner role")
-		require.Contains(t, roles, "member", "member role must be derived (TR-7)")
+		// ADR-0009: roles is now []TenantRoleView (objects); role_names is the
+		// backward-compat []string field for AuthZ Enrichment consumers.
+		roleNames, _ := b["role_names"].([]any)
+		require.Contains(t, roleNames, "tenant_owner", "owner must have tenant_owner in role_names")
+		require.Contains(t, roleNames, "member", "member role must be derived (TR-7)")
 	})
 
-	t.Run("IUM-H-05 user with tenant_owner role → role_codes includes tenant_owner", func(t *testing.T) {
+	t.Run("IUM-H-05 user with tenant_owner role → role_names includes tenant_owner", func(t *testing.T) {
 		resp := e.do(t, http.MethodGet,
 			"/api/v1/internal/users/"+tt.OwnerID+"/memberships?tenant_id="+tt.TenantID,
 			"", isSys(tt.TenantID))
 		defer func() { _ = resp.Body.Close() }()
 		b := assertStatus(t, resp, http.StatusOK)
-		roles, _ := b["roles"].([]any)
-		assert.Contains(t, roles, "tenant_owner")
+		roleNames, _ := b["role_names"].([]any)
+		assert.Contains(t, roleNames, "tenant_owner")
 	})
 
 	t.Run("IUM-S-01 active member → status=active", func(t *testing.T) {
@@ -1185,15 +1187,15 @@ func TestAPIScenarios_P28_ReconcileRoles(t *testing.T) {
 	memberRV := e.getMemberRV(t, tt.TenantID, tt.OwnerID, tt.MemberID)
 
 	t.Run("P28-HP-01 grant tenant_admin → 200", func(t *testing.T) {
-		body := toJSON(map[string]any{"roles": []string{"tenant_admin"}, "record_version": memberRV})
+		body := toJSON(map[string]any{"roles": []string{ScenarioAdminRoleID.String()}, "record_version": memberRV})
 		resp := e.do(t, http.MethodPut,
 			"/api/v1/tenants/"+tt.TenantID+"/members/"+tt.MemberID+"/roles",
 			body, isOwner(tt.OwnerID, tt.TenantID))
 		defer func() { _ = resp.Body.Close() }()
 		b := assertStatus(t, resp, http.StatusOK)
-		// P-28 returns the full post-reconcile elevated role set in "roles" (not a delta).
+		// P-28 returns the deduped, sorted UUID strings back (ADR-0009).
 		roles, _ := b["roles"].([]any)
-		assert.Contains(t, roles, "tenant_admin")
+		assert.Contains(t, roles, ScenarioAdminRoleID.String())
 		memberRV = e.getMemberRV(t, tt.TenantID, tt.OwnerID, tt.MemberID)
 	})
 
@@ -1228,7 +1230,7 @@ func TestAPIScenarios_P28_ReconcileRoles(t *testing.T) {
 	})
 
 	t.Run("P28-NF-01 unknown user → 404", func(t *testing.T) {
-		body := toJSON(map[string]any{"roles": []string{"tenant_admin"}, "record_version": 1})
+		body := toJSON(map[string]any{"roles": []string{ScenarioAdminRoleID.String()}, "record_version": 1})
 		resp := e.do(t, http.MethodPut,
 			"/api/v1/tenants/"+tt.TenantID+"/members/"+freshID()+"/roles",
 			body, isOwner(tt.OwnerID, tt.TenantID))
@@ -1287,7 +1289,7 @@ func TestAPIScenarios_P31_RevokeInvitation(t *testing.T) {
 	// Invite someone first via P-6
 	email := "p31-" + freshID()[:8] + "@test.com"
 	invBody := toJSON(map[string]any{
-		"email": email, "full_name": "P31 User", "initial_tenant_role": "tenant_admin",
+		"email": email, "full_name": "P31 User", "initial_tenant_roles": []string{ScenarioAdminRoleID.String()},
 	})
 	invResp := e.do(t, http.MethodPost,
 		"/api/v1/tenants/"+tt.TenantID+"/members",
