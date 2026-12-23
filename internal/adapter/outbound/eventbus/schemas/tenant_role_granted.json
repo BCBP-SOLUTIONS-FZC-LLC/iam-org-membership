@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "TenantRoleGrantedPayload",
   "type": "object",
-  "additionalProperties": true,
   "required": [
     "user_id",
     "tenant_id",
@@ -9,6 +9,7 @@
     "role_name",
     "actor_id"
   ],
+  "additionalProperties": true,
   "properties": {
     "user_id": {
       "type": "string",
@@ -20,17 +21,14 @@
     },
     "role_id": {
       "type": "string",
-      "format": "uuid",
-      "description": "Catalog role UUID (ADR-0009 Option C). Replaces role_code."
+      "format": "uuid"
     },
     "role_name": {
-      "type": "string",
-      "description": "Role name resolved from the Catalog at event-emit time (e.g. tenant_owner, director)."
+      "type": "string"
     },
     "actor_id": {
       "type": "string",
       "format": "uuid"
     }
-  },
-  "title": "TenantRoleGrantedPayload"
+  }
 }
