@@ -363,14 +363,30 @@ func (s *OperatorService) ReassignOwner(ctx context.Context, tenantID, newOwnerU
 // (LLD §5.4 O-7 response: `roles: ["tenant_owner", …]` — the full set, not
 // just the role this call granted, since the promoted user may already
 // have held other elevated roles).
+// ADR-0009: role_code column was dropped; RoleName is always "" from the DB
+// scan. Resolve names from the catalog when available, same approach as
+// MembershipService.resolveRoleNames.
 func (s *OperatorService) ActiveRoleCodes(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.TenantRoleCode, error) {
 	roles, err := s.tenRoles.ListByUser(ctx, tenantID, userID)
 	if err != nil {
 		return nil, err
 	}
+	// Build a UUID→name map from catalog (fail-open: empty map on outage).
+	nameByID := map[uuid.UUID]string{}
+	if s.catalog != nil {
+		if catalogRoles, cerr := s.catalog.Roles(ctx, tenantID); cerr == nil {
+			for _, cr := range catalogRoles {
+				nameByID[cr.ID] = cr.Name
+			}
+		}
+	}
 	codes := make([]domain.TenantRoleCode, len(roles))
 	for i, r := range roles {
-		codes[i] = r.RoleName
+		if name, ok := nameByID[r.RoleID]; ok && r.RoleName == "" {
+			codes[i] = name
+		} else {
+			codes[i] = r.RoleName
+		}
 	}
 	return codes, nil
 }

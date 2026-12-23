@@ -490,7 +490,12 @@ func (s *ProvisioningService) SetMembershipStatus(ctx context.Context, tenantID,
 					return rerr
 				}
 				for _, tr := range trs {
-					if tr.RoleName == domain.RoleTenantOwner {
+					// ADR-0009: role_code column was dropped; RoleName is always "" from
+					// the DB scan. Use role UUID comparison when ownerRID is known;
+					// fall back to name comparison only when catalog is unavailable
+					// (ownerRID == uuid.Nil) so old behaviour is preserved on outage.
+					if (ownerRID != uuid.Nil && tr.RoleID == ownerRID) ||
+						(ownerRID == uuid.Nil && tr.RoleName == domain.RoleTenantOwner) {
 						wasActiveOwner = true
 						break
 					}
@@ -606,7 +611,12 @@ func (s *ProvisioningService) DeleteMember(ctx context.Context, tenantID, userID
 			return err
 		}
 		for _, tr := range trs {
-			if tr.RoleName == domain.RoleTenantOwner {
+			// ADR-0009: role_code column was dropped; RoleName is always "" from
+			// the DB scan. Use role UUID comparison when ownerRID is known;
+			// fall back to name comparison only when catalog is unavailable
+			// (ownerRID == uuid.Nil) so old behaviour is preserved on outage.
+			if (ownerRID != uuid.Nil && tr.RoleID == ownerRID) ||
+				(ownerRID == uuid.Nil && tr.RoleName == domain.RoleTenantOwner) {
 				wasOwner = true
 				break
 			}

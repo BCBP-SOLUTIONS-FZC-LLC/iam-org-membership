@@ -58,7 +58,8 @@ func TestTenantRoster_ListRoster_ActiveMembersRolesAndDepartments(t *testing.T) 
 		byUser[m.UserID] = m
 	}
 	require.Len(t, byUser, 2, "owner and plain member only")
-	assert.ElementsMatch(t, []domain.TenantRoleCode{domain.RoleTenantOwner, domain.RoleTenderAdmin}, byUser[ownerID].Roles)
+	// ADR-0009: RosterMember.Roles is []uuid.UUID (Catalog role UUIDs); compare UUIDs, not names.
+	assert.ElementsMatch(t, []uuid.UUID{pgOwnerRoleID, pgTenderRoleID}, byUser[ownerID].Roles)
 	assert.Equal(t, []uuid.UUID{deptID}, byUser[ownerID].DepartmentIDs)
 	assert.Empty(t, byUser[plain].Roles)
 	assert.Empty(t, byUser[plain].DepartmentIDs)

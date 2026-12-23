@@ -1308,7 +1308,8 @@ func TestCOVInvIns002_Insert_WithRolesAndDeptMappings(t *testing.T) {
 	require.NotNil(t, created)
 
 	require.Len(t, created.InitialTenantRoles, 1)
-	assert.Equal(t, uuid.Nil, created.InitialTenantRoles[0], "role UUID round-trips through postgres")
+	// ADR-0009: initial_tenant_roles is now uuid[] (not tenant_role[]); the UUID round-trips as-is.
+	assert.Equal(t, pgOwnerRoleID, created.InitialTenantRoles[0], "role UUID round-trips through postgres")
 	require.Len(t, created.InitialDeptMappings, 1)
 	assert.Equal(t, deptID, created.InitialDeptMappings[0].DepartmentID)
 	assert.Equal(t, domain.DeptReviewer, created.InitialDeptMappings[0].Level)

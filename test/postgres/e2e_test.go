@@ -63,8 +63,10 @@ func TestTrialSignup_ThenI8ReturnsOwnerProjection(t *testing.T) {
 	assert.Equal(t, domain.StatusTrial, proj.SubscriptionStatus)
 	assert.Equal(t, domain.StatusTrial, proj.SubscriptionStatus, "subscription_status is the authoritative field")
 	assert.False(t, proj.ReadOnly, "trial tenants are writable")
-	assert.Contains(t, proj.Roles, domain.RoleTenantOwner, "I-8 must project owner grant")
-	assert.Contains(t, proj.Roles, domain.RoleMember, "TR-7 derived 'member' present")
+	// ADR-0009: proj.Roles is []TenantRoleView (objects); use the backward-compat
+	// RoleNames []string field for plain string membership checks.
+	assert.Contains(t, proj.RoleNames, domain.RoleTenantOwner, "I-8 must project owner grant")
+	assert.Contains(t, proj.RoleNames, domain.RoleMember, "TR-7 derived 'member' present")
 	assert.Empty(t, proj.Departments, "no dept memberships at signup")
 }
 
@@ -132,7 +134,8 @@ func TestInviteAcceptFlow_LandsRolesAndDepts(t *testing.T) {
 		}
 		return false
 	}(), "tender_admin must be in I-8 roles")
-	assert.Contains(t, proj.Roles, domain.RoleMember)
+	// ADR-0009: proj.Roles is []TenantRoleView; use RoleNames for string checks.
+	assert.Contains(t, proj.RoleNames, domain.RoleMember)
 	require.Len(t, proj.Departments, 1)
 	assert.Equal(t, engineeringID, proj.Departments[0].DepartmentID)
 	assert.Equal(t, domain.DeptReviewer, proj.Departments[0].RoleLevel)
@@ -208,9 +211,10 @@ func TestRoleReconcile_GrantThenRevoke(t *testing.T) {
 	assert.Contains(t, grantedCodes, domain.RoleTenderAdmin, "delta: grant tender_admin")
 
 	// I-8: both roles + member present.
+	// ADR-0009: proj.Roles is []TenantRoleView; use RoleNames for string checks.
 	proj, err := fx.AuthZ.GetMembership(tctx, tenantID, ownerID)
 	require.NoError(t, err)
-	assert.Contains(t, proj.Roles, domain.RoleTenantOwner)
+	assert.Contains(t, proj.RoleNames, domain.RoleTenantOwner)
 	assert.True(t, func() bool {
 		for _, r := range proj.Roles {
 			if r.RoleName == domain.RoleTenderAdmin {
@@ -689,9 +693,10 @@ func TestReassignOwnerFlow(t *testing.T) {
 		"O-7 must not clobber a pre-existing elevated role the promoted user already held")
 
 	// I-8 for the new owner must now show tenant_owner.
+	// ADR-0009: proj.Roles is []TenantRoleView; use RoleNames for string checks.
 	newProj, err := fx.AuthZ.GetMembership(tctx, tenantID, newOwnerID)
 	require.NoError(t, err)
-	assert.Contains(t, newProj.Roles, domain.RoleTenantOwner)
+	assert.Contains(t, newProj.RoleNames, domain.RoleTenantOwner)
 
 	// Outbox has TenantRoleGranted for the new owner.
 	types := fx.outboxEventTypesForTenant(t, ctx, tenantID)
