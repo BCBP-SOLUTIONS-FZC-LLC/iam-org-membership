@@ -486,4 +486,34 @@
     <cve>CVE-2017-15945</cve>
   </suppress>
 
+  <!-- ── Scan 4 (run 51218733094, 2026-12-23) ─────────────────────────────── -->
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. clickhouse-go is a Go ClickHouse client driver; all CVEs are for the ClickHouse server, matched by CPE name. Owner: IAM Team (iam-org-membership).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/clickhouse/clickhouse\-go@.*$</packageUrl>
+    <cve>CVE-2018-14671</cve>
+    <cve>CVE-2019-16535</cve>
+    <cve>CVE-2019-16536</cve>
+    <cve>CVE-2021-42387</cve>
+    <cve>CVE-2021-42388</cve>
+    <cve>CVE-2021-43304</cve>
+    <cve>CVE-2021-43305</cve>
+    <cve>CVE-2022-44010</cve>
+    <cve>CVE-2026-111497</cve>
+  </suppress>
+
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. clickhouse-go-linter is a Go linter plugin; all CVEs are for the ClickHouse server, matched by CPE name. Owner: IAM Team (iam-org-membership).</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/clickhouse/clickhouse\-go\-linter@.*$</packageUrl>
+    <cve>CVE-2018-14671</cve>
+    <cve>CVE-2019-16535</cve>
+    <cve>CVE-2019-16536</cve>
+    <cve>CVE-2021-42387</cve>
+    <cve>CVE-2021-42388</cve>
+    <cve>CVE-2021-43304</cve>
+    <cve>CVE-2021-43305</cve>
+    <cve>CVE-2022-44010</cve>
+    <cve>CVE-2026-111497</cve>
+  </suppress>
+
 </suppressions>
