@@ -10,6 +10,7 @@ package http
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -172,4 +173,21 @@ func TestListMembersByRoleID_ResponseShape_AllFields(t *testing.T) {
 	assert.Contains(t, body, `"role_id"`)
 	assert.Contains(t, body, `"role_name"`)
 	assert.Contains(t, body, `"granted_at"`)
+}
+
+// TestListMembersByRoleID_ServiceError_Returns500 covers the error path
+// (lines 1099-1103): when ListRoleMembers returns an error, the handler
+// returns 500 and increments the error metric.
+func TestListMembersByRoleID_ServiceError_Returns500(t *testing.T) {
+	roleRepo := &lmbrRoleRepo{
+		listFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
+			return nil, fmt.Errorf("db error")
+		},
+	}
+	h := &InternalHandler{membership: lmbrSvc(roleRepo)}
+	c, w := buildCtx(http.MethodGet, "/", "", systemCtx())
+	setParams(c, "id", uuid.New().String(), "role_id", lmbrDirectorRoleID.String())
+	h.ListMembersByRoleID(c)
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
