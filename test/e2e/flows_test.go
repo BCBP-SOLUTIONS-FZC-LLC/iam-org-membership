@@ -194,8 +194,8 @@ func TestInternalProvisionTenant(t *testing.T) {
 		tenantID, ownerID).Scan(&dmCount))
 	assert.Equal(t, 1, dmCount, "P13-FLOW-006: owner membership created")
 	require.NoError(t, e.rawPool.QueryRow(e.ctx,
-		`SELECT count(*) FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_code = 'tenant_owner'`,
-		tenantID, ownerID).Scan(&trCount))
+		`SELECT count(*) FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3`,
+		tenantID, ownerID, e2eOwnerRoleID).Scan(&trCount))
 	assert.Equal(t, 1, trCount, "P13-FLOW-006: tenant_owner role granted")
 	require.NoError(t, e.rawPool.QueryRow(e.ctx,
 		`SELECT count(*) FROM dept_role_labels WHERE tenant_id = $1`, tenantID).Scan(&rlCount))
@@ -229,18 +229,18 @@ func TestReconcileRoles(t *testing.T) {
 	require.Contains(t, []int{http.StatusOK, http.StatusNoContent}, code,
 		"P13-FLOW-007: reconcile must succeed (got %d body=%s)", code, string(body))
 
-	var got []string
+	var got []uuid.UUID
 	rows, err := e.rawPool.Query(e.ctx,
-		`SELECT role_code FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 ORDER BY role_code`,
+		`SELECT role_id FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL ORDER BY role_id`,
 		tenantID, target)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
-		var rc string
-		require.NoError(t, rows.Scan(&rc))
-		got = append(got, rc)
+		var rid uuid.UUID
+		require.NoError(t, rows.Scan(&rid))
+		got = append(got, rid)
 	}
-	assert.Equal(t, []string{"tender_admin"}, got,
+	assert.Equal(t, []uuid.UUID{e2eTenderRoleID}, got,
 		"P13-FLOW-007: tenant_roles must contain exactly the reconciled set")
 }
 

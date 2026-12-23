@@ -305,11 +305,11 @@ func TestInviteWithOwnerRoleFromNonOwner(t *testing.T) {
 
 	// Grant tender_admin (may invite, cannot grant tenant_owner via §10.4).
 	_, err := e.rawPool.Exec(e.ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-		SELECT $1, $2, tm.id, $3, 'tender_admin', $3
+		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+		SELECT $1, $2, tm.id, $3, $4, $3
 		FROM tenant_memberships tm
 		WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-		uuid.New(), tenantID, inviter)
+		uuid.New(), tenantID, inviter, e2eTenderRoleID)
 	require.NoError(t, err)
 
 	code, _, body := e.do(t, reqOpts{
@@ -354,8 +354,8 @@ func TestBodyActorIgnored(t *testing.T) {
 	// not the fake actor.
 	var grantedBy uuid.UUID
 	require.NoError(t, e.rawPool.QueryRow(e.ctx,
-		`SELECT granted_by FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_code = 'tender_admin'`,
-		tenantID, target).Scan(&grantedBy))
+		`SELECT granted_by FROM tenant_roles WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3`,
+		tenantID, target, e2eTenderRoleID).Scan(&grantedBy))
 	assert.Equal(t, realOwner, grantedBy,
 		"P14-TAMPER-003: granted_by must be the gateway identity, not the body-supplied actor")
 	assert.NotEqual(t, fakeActor, grantedBy,
@@ -374,10 +374,10 @@ func TestTenderAdminCannotGrantOwnerViaReconcile(t *testing.T) {
 	target := e.seedActiveMember(t, tenantID)
 
 	_, err := e.rawPool.Exec(e.ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-		SELECT $1, $2, tm.id, $3, 'tender_admin', $3
+		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+		SELECT $1, $2, tm.id, $3, $4, $3
 		FROM tenant_memberships tm WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-		uuid.New(), tenantID, elevator)
+		uuid.New(), tenantID, elevator, e2eTenderRoleID)
 	require.NoError(t, err)
 
 	code, _, body := e.do(t, reqOpts{
@@ -403,10 +403,10 @@ func TestTenantAdminCannotGrantAdminRolesViaReconcile(t *testing.T) {
 	target := e.seedActiveMember(t, tenantID)
 
 	_, err := e.rawPool.Exec(e.ctx, `
-		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-		SELECT $1, $2, tm.id, $3, 'tenant_admin', $3
+		INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+		SELECT $1, $2, tm.id, $3, $4, $3
 		FROM tenant_memberships tm WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-		uuid.New(), tenantID, admin)
+		uuid.New(), tenantID, admin, e2eAdminRoleID)
 	require.NoError(t, err)
 
 	for _, role := range []string{"tenant_admin", "tenant_owner"} {
@@ -440,10 +440,10 @@ func TestTenantAdminCannotSuspendOrRemovePrivilegedMember(t *testing.T) {
 	target := e.seedActiveMember(t, tenantID)
 	for _, u := range []uuid.UUID{admin, target} {
 		_, err := e.rawPool.Exec(e.ctx, `
-			INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_code, granted_by)
-			SELECT $1, $2, tm.id, $3, 'tenant_admin', $3
+			INSERT INTO tenant_roles (id, tenant_id, tenant_membership_id, user_id, role_id, granted_by)
+			SELECT $1, $2, tm.id, $3, $4, $3
 			FROM tenant_memberships tm WHERE tm.tenant_id = $2 AND tm.user_id = $3`,
-			uuid.New(), tenantID, u)
+			uuid.New(), tenantID, u, e2eAdminRoleID)
 		require.NoError(t, err)
 	}
 	var rv int64
