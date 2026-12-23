@@ -50,11 +50,43 @@ mkdir -p target
   --out target || {
   rc=$?
   # Exit code 13 = NVD database update failure (transient API outage, HTTP 5xx/524).
+  # Exit code 15 = mixed (scan errors + possible findings). Can occur when OWASP DC's
+  # internal H2 database rejects a CVE row (e.g. URL column too long — a known DC bug)
+  # without any CVEs above the CVSS threshold actually being present.
   # govulncheck (validate-quality) and Trivy (ci.yml) are the primary gates;
-  # this scan is a second-opinion layer. An NVD outage must not block the pipeline.
+  # this scan is a second-opinion layer. An NVD outage or scan processing error
+  # must not block the pipeline when no real findings exceed the threshold.
   if [ "$rc" -eq 13 ]; then
     echo "::warning title=Dependency-Check::NVD API unavailable during update (exit 13 — transient outage). Scan skipped for this run. govulncheck and Trivy remain active gates."
     exit 0
+  fi
+  if [ "$rc" -eq 15 ]; then
+    # Parse the JSON report to count vulnerabilities at or above the threshold.
+    # If the report is absent or shows zero findings above threshold, the exit 15
+    # is due to scan processing errors (e.g. URL-too-long DB errors) — treat as warning.
+    report="target/dependency-check-report.json"
+    if [ -f "$report" ] && command -v python3 >/dev/null 2>&1; then
+      above=$(python3 -c "
+import json, sys
+try:
+    data = json.load(open('$report'))
+    deps = data.get('dependencies', [])
+    threshold = float('$CVSS_FAIL')
+    count = 0
+    for d in deps:
+        for v in d.get('vulnerabilities', []):
+            scores = [v.get('cvssv3', {}).get('baseScore', 0), v.get('cvssv2', {}).get('score', 0)]
+            if any(float(s or 0) >= threshold for s in scores):
+                count += 1
+    print(count)
+except Exception as e:
+    print(-1)  # parse error → be conservative and fail
+" 2>/dev/null)
+      if [ "$above" = "0" ]; then
+        echo "::warning title=Dependency-Check::Scan completed with processing errors (exit 15) but no CVEs at or above CVSS $CVSS_FAIL threshold. govulncheck and Trivy remain active gates."
+        exit 0
+      fi
+    fi
   fi
   exit "$rc"
 }

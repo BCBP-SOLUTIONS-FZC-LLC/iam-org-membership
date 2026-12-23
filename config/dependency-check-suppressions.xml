@@ -354,6 +354,12 @@
     <cve>CVE-2022-41943</cve>
   </suppress>
 
+  <suppress until="2027-03-13Z">
+    <notes>In the module graph only; not compiled into iam-org-membership. CVE-2021-20291 (CVSS 6.5) is for the Podman container runtime, matched to azure-sdk-for-go/azblob by CPE name. Owner: IAM Team (iam-org-membership). Same finding as commercial-billing.</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/azure/azure\-sdk\-for\-go/sdk/storage/azblob@.*$</packageUrl>
+    <cve>CVE-2021-20291</cve>
+  </suppress>
+
   <!-- ── Scan 3 (run 51212563184, 2026-12-23) ─────────────────────────────── -->
 
   <suppress until="2027-03-13Z">

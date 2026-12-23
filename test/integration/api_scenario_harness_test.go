@@ -358,13 +358,13 @@ func newAPITestEnv(t *testing.T) *apiTestEnv {
 		tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo,
 		deptRoleLabelRepo, tenantDeptRepo, catalogSvc, catalogSvc,
 		txRunner, nil, rpClient,
-	)
+	).WithCatalog(catalogSvc)
 	tenantSvc := service.NewTenantService(tenantRepo, nil, rpClient)
 	deptSvc := service.NewDepartmentService(catalogSvc, tenantDeptRepo, nil)
 	membershipSvc := service.NewMembershipService(
 		membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo,
 		invitationRepo, nil, rpClient, wfClient, txRunner, nil,
-	)
+	).WithCatalog(catalogSvc)
 	deptMemSvc := service.NewDeptMembershipService(
 		deptMemRepo, membershipRepo, tenantDeptRepo, catalogSvc,
 		delClient, wfClient, nil, txRunner,
@@ -373,10 +373,10 @@ func newAPITestEnv(t *testing.T) *apiTestEnv {
 	invitationSvc := service.NewInvitationService(
 		invitationRepo, membershipRepo, tenantRoleRepo, deptMemRepo,
 		tenantRepo, rpClient, nil, txRunner, nil, invitationExpiryDays,
-	)
+	).WithCatalog(catalogSvc)
 	operatorSvc := service.NewOperatorService(
 		tenantRepo, tenantRoleRepo, membershipRepo, nil, txRunner,
-	)
+	).WithCatalog(catalogSvc)
 
 	// ── HTTP handlers + router ─────────────────────────────────────────
 	tenantH := httpadapter.NewTenantHandler(tenantSvc)
