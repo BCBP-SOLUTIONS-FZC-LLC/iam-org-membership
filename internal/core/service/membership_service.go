@@ -681,6 +681,10 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 	if len(revoked) > 0 && s.rp != nil {
 		_ = s.rp.RevokeUserSessions(ctx, tenantID, userID)
 	}
+	// ADR-0009: role_code dropped; populate RoleName on delta roles from catalog
+	// so callers (tests, event payloads) get human-readable names.
+	granted = s.resolveRoleNames(ctx, tenantID, granted)
+	revoked = s.resolveRoleNames(ctx, tenantID, revoked)
 	return granted, revoked, nil
 }
 

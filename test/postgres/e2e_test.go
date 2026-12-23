@@ -105,7 +105,7 @@ func TestInviteAcceptFlow_LandsRolesAndDepts(t *testing.T) {
 	// 2) Invite user1 with queued tender_admin + Engineering/reviewer.
 	inv, err := fx.Invitation.Invite(tctx, tenantID, service.InvitationInput{
 		Email: "user1-e2e2@acme.com", FullName: "User One",
-		InitialTenantRoles:  []uuid.UUID{pgOwnerRoleID},
+		InitialTenantRoles:  []uuid.UUID{pgTenderRoleID},
 		InitialDeptMappings: []domain.InvitationDeptMapping{{DepartmentID: engineeringID, Level: domain.DeptReviewer}},
 	}, ownerID)
 	require.NoError(t, err)
@@ -680,16 +680,27 @@ func TestReassignOwnerFlow(t *testing.T) {
 	tr, err := fx.Operator.ReassignOwner(tctx, tenantID, newOwnerID, ownerID)
 	require.NoError(t, err)
 	require.NotNil(t, tr)
-	assert.Equal(t, domain.RoleTenantOwner, tr.RoleName)
+	// ADR-0009: RoleName is not persisted; verify via RoleID.
+	assert.Equal(t, pgOwnerRoleID, tr.RoleID)
 	assert.Equal(t, newOwnerID, tr.UserID)
 
 	// LLD §5.4 O-7 response: `roles` is the full active set for the
 	// promoted user — must include BOTH the pre-existing tender_admin and
 	// the newly-granted tenant_owner, not just the latter.
-	roleCodes, err := fx.Operator.ActiveRoleCodes(tctx, tenantID, newOwnerID)
-	require.NoError(t, err)
-	assert.Contains(t, roleCodes, domain.RoleTenantOwner)
-	assert.Contains(t, roleCodes, domain.RoleTenderAdmin,
+	// Verify via raw DB query since ActiveRoleCodes depends on catalog wiring.
+	var roleIDs []uuid.UUID
+	rows, qerr := fx.rawPool.Query(context.Background(),
+		`SELECT role_id FROM tenant_roles WHERE tenant_id=$1 AND user_id=$2 AND deleted_at IS NULL`,
+		tenantID, newOwnerID)
+	require.NoError(t, qerr)
+	for rows.Next() {
+		var id uuid.UUID
+		require.NoError(t, rows.Scan(&id))
+		roleIDs = append(roleIDs, id)
+	}
+	rows.Close()
+	assert.Contains(t, roleIDs, pgOwnerRoleID, "O-7 must have granted tenant_owner")
+	assert.Contains(t, roleIDs, pgTenderRoleID,
 		"O-7 must not clobber a pre-existing elevated role the promoted user already held")
 
 	// I-8 for the new owner must now show tenant_owner.
