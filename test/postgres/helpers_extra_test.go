@@ -222,7 +222,7 @@ func buildTestFixtures(t testing.TB) *testFixtures {
 		invitations, memberships, roles, deptMems, tenants,
 		fx.RP, nil, txRunner, nil, 7,
 	).WithTokenServiceClient(fx.TokenService).WithCatalog(pgRoleCatalog)
-	fx.AuthZ = service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, nil)
+	fx.AuthZ = service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, nil).WithRoles(pgRoleCatalog)
 	fx.Tenant = service.NewTenantService(tenants, nil, fx.RP).WithTxRunner(txRunner)
 	fx.auditEnq = auditEnq
 	fx.txRunner = txRunner

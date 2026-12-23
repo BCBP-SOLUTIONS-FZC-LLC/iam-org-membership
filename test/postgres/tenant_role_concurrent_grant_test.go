@@ -50,7 +50,7 @@ func TestCONC01_ConcurrentIdenticalReconcile_OneRowOneEvent(t *testing.T) {
 		require.NoError(t, fx.rawPool.QueryRow(ctx, `
 			SELECT count(*) FROM tenant_roles
 			WHERE tenant_id = $1 AND user_id = $2 AND role_id = $3 AND deleted_at IS NULL`,
-			tenantID, member, pgAdminRoleID).Scan(&rows))
+			tenantID, member, pgOwnerRoleID).Scan(&rows))
 		require.NoError(t, fx.rawPool.QueryRow(ctx, `
 			SELECT count(*) FROM outbox_events WHERE tenant_id = $1 AND event_type = 'TenantRoleGranted'`,
 			tenantID.String()).Scan(&events))

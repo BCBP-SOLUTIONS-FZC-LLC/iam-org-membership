@@ -78,6 +78,35 @@ func (s *MembershipService) WithCatalog(c port.RoleCatalogReader) *MembershipSer
 	return s
 }
 
+// resolveRoleNames populates TenantRole.RoleName for each row in trs by
+// looking up the catalog (ADR-0009). After migration 000015 the DB no longer
+// stores role_code; name resolution must happen at the service layer.
+// On catalog outage (nil catalog or error) the rows are returned unmodified —
+// callers that need an exact name match (SetStatus, DeleteMember,
+// ValidateAndEmitAssigneeOverride) fall back to the uuid-based ownerRoleID
+// guard where possible, or degrade to allow (consistent with AUTH-9).
+func (s *MembershipService) resolveRoleNames(ctx context.Context, tenantID uuid.UUID, trs []domain.TenantRole) []domain.TenantRole {
+	if len(trs) == 0 || s.catalog == nil {
+		return trs
+	}
+	catalogRoles, err := s.catalog.Roles(ctx, tenantID)
+	if err != nil || len(catalogRoles) == 0 {
+		return trs
+	}
+	nameByID := make(map[uuid.UUID]string, len(catalogRoles))
+	for _, cr := range catalogRoles {
+		nameByID[cr.ID] = cr.Name
+	}
+	out := make([]domain.TenantRole, len(trs))
+	for i, tr := range trs {
+		if tr.RoleName == "" {
+			tr.RoleName = nameByID[tr.RoleID]
+		}
+		out[i] = tr
+	}
+	return out
+}
+
 // isServiceAccountOrDegrade calls Token Service's TS-5 lookup and, on
 // failure, degrades to false (allow the operation) rather than blocking the
 // whole ReconcileRoles call — AUTH-9 is defense-in-depth on top of the
@@ -279,10 +308,12 @@ func (s *MembershipService) setStatusGuarded(ctx context.Context, tenantID, user
 		if err := s.tenants.LockByID(txCtx, tenantID); err != nil {
 			return err
 		}
-		trs, err := s.roles.ListByUser(txCtx, tenantID, userID)
+		rawTrs, err := s.roles.ListByUser(txCtx, tenantID, userID)
 		if err != nil {
 			return err
 		}
+		// ADR-0009: role_code column was dropped; resolve names from catalog.
+		trs := s.resolveRoleNames(txCtx, tenantID, rawTrs)
 		if err := requireOwnerForPrivilegedTarget(txCtx, trs); err != nil {
 			return err
 		}
@@ -311,10 +342,12 @@ func (s *MembershipService) SetStatus(ctx context.Context, tenantID, userID uuid
 	if status == domain.MembershipSuspended {
 		// TM-13: check whether the target holds tenant_owner before deciding
 		// whether to take the serialising lock.
-		trs, err := s.roles.ListByUser(ctx, tenantID, userID)
+		rawTrs, err := s.roles.ListByUser(ctx, tenantID, userID)
 		if err != nil {
 			return nil, err
 		}
+		// ADR-0009: role_code column was dropped; resolve names from catalog.
+		trs := s.resolveRoleNames(ctx, tenantID, rawTrs)
 		// HLD §6.4 extended to lifecycle actions: suspending a tenant_owner
 		// or tenant_admin is tenant_owner-only. Fast pre-check; a non-owner
 		// caller is re-checked under the TM-13 lock (setStatusGuarded).
@@ -752,10 +785,12 @@ func (s *MembershipService) RemoveUser(ctx context.Context, tenantID, userID, ac
 		if err != nil {
 			return err
 		}
-		trs, err := s.roles.ListByUser(txCtx, tenantID, userID)
+		rawTrs, err := s.roles.ListByUser(txCtx, tenantID, userID)
 		if err != nil {
 			return err
 		}
+		// ADR-0009: role_code column was dropped; resolve names from catalog.
+		trs := s.resolveRoleNames(txCtx, tenantID, rawTrs)
 		if err := requireOwnerForPrivilegedTarget(txCtx, trs); err != nil {
 			return err
 		}
@@ -920,10 +955,12 @@ func (s *MembershipService) RemovalResolution(ctx context.Context, tenantID, use
 func (s *MembershipService) ValidateAndEmitAssigneeOverride(ctx context.Context, tenantID, tenderID, newUserID, departmentID uuid.UUID, requiredLevel domain.DeptRole, actorID uuid.UUID) error {
 	// AUTH-3 defense-in-depth: actor must hold tender_admin, tenant_admin, or
 	// tenant_owner in this tenant (Tender HLD §10.3, TND-Q4). LLD §5.4 I-13 step 1.
-	actorRoles, err := s.roles.ListByUser(ctx, tenantID, actorID)
+	rawActorRoles, err := s.roles.ListByUser(ctx, tenantID, actorID)
 	if err != nil {
 		return fmt.Errorf("actor role check: %w", err)
 	}
+	// ADR-0009: role_code column was dropped; resolve names from catalog.
+	actorRoles := s.resolveRoleNames(ctx, tenantID, rawActorRoles)
 	hasElevated := false
 	for _, tr := range actorRoles {
 		if tr.RoleName == domain.RoleTenderAdmin ||
