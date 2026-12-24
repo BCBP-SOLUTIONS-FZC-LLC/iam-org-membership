@@ -5,10 +5,12 @@
 # /etc/floci/init/ready.d/.
 #
 # Creates:
-#   4 SNS topics     — iam-membership-events, iam-tenant-events, billing-events,
-#                      iam-catalog-events (Catalog's; stands in for its Terraform)
+#   6 SNS topics     — iam-membership-events, iam-tenant-events, billing-events,
+#                      iam-catalog-events (Catalog's; stands in for its Terraform),
+#                      iam.delegation.events (Delegation's), iam-serviceaccount-events (Token Service's)
 #   3 inbound SQS    — tenant-orgm-q, billing-orgm-q, catalog-orgm-q (+ DLQs, maxReceiveCount=5)
-#   10 fan-out SQS   — §7.3.2 consumer queues on the two O&M topics (+ DLQs)
+#   13 fan-out SQS   — §7.3.2 consumer queues on the two O&M topics (+ DLQs) plus
+#                      billing-realm-q, tenant-lifecycle-groupmap-q, tenant-lifecycle-tokensvc-q
 #   SNS→SQS subs     — with filter policies on the `EventType` attribute
 #   2 Glue registries — iam-membership-events, iam-tenant-events
 #   13 Glue schemas  — every event this service produces (domain.IsProducedEvent),
@@ -124,6 +126,12 @@ aws sns create-topic --name billing-events        >/dev/null
 # Owned by iam-catalog-admin in real deployments; created here so the local
 # stack carries catalog-orgm-q's subscription (LLD §7.1, rev 2.39).
 aws sns create-topic --name iam-catalog-events    >/dev/null
+# iam-delegation's own topic (ADR-0008) — provisioned here so the local
+# dependency service (iam-delegation) can publish DelegationStarted/Ended events.
+aws sns create-topic --name iam.delegation.events >/dev/null
+# iam-token-service's own topic — provisioned here so the local dependency
+# service can publish ServiceAccountCreated/Revoked events.
+aws sns create-topic --name iam-serviceaccount-events >/dev/null
 
 # ────────────────────────────────────────────────────────────────────────
 # Inbound SQS — this service reads these (LLD §7.1)
@@ -156,7 +164,7 @@ subscribe_queue billing-events billing-orgm-q
 # PlanCatalogChanged clears om:plans and retires cached I-8 projections of
 # the plan's tenants. Production: SRE/platform Terraform, same filter.
 subscribe_queue iam-catalog-events catalog-orgm-q \
-  '{"EventType": ["DepartmentCatalogChanged","PlanCatalogChanged"]}'
+  '{"EventType": ["DepartmentCatalogChanged","PlanCatalogChanged","RoleCatalogChanged"]}'
 
 # ────────────────────────────────────────────────────────────────────────
 # Downstream fan-out — LLD §7.3.2, one queue per subscribing service.
@@ -226,6 +234,23 @@ create_queue_with_dlq tenant-realm-q
 subscribe_queue iam-tenant-events tenant-realm-q \
   '{"EventType": ["TrialStarted"]}'
 
+# Realm Provisioner — billing subscription-state events (plan changes,
+# suspensions, reactivations) that affect realm lifecycle.
+create_queue_with_dlq billing-realm-q
+subscribe_queue billing-events billing-realm-q
+
+# Group Mapping — TenantMembershipsPurged to clean up group mappings when
+# a tenant is purged (offboarding cascade).
+create_queue_with_dlq tenant-lifecycle-groupmap-q
+subscribe_queue iam-membership-events tenant-lifecycle-groupmap-q \
+  '{"EventType": ["TenantMembershipsPurged"]}'
+
+# Token Service — TenantMembershipsPurged to revoke all service accounts
+# when a tenant is purged (§8.4).
+create_queue_with_dlq tenant-lifecycle-tokensvc-q
+subscribe_queue iam-membership-events tenant-lifecycle-tokensvc-q \
+  '{"EventType": ["TenantMembershipsPurged"]}'
+
 # ────────────────────────────────────────────────────────────────────────
 # Glue Schema Registry (LLD §7.3.1, SCHEMA-7) — one registry per SNS topic,
 # populated from the exact JSON Schema Draft-07 files eventbus.GlueCodec
@@ -264,7 +289,7 @@ schema_count=$(( \
 ))
 
 echo "Floci init complete."
-echo "  SNS topics:        ${topic_count} (expected 4)"
-echo "  SQS queues+DLQs:   ${queue_count} (expected 24 = 12 pairs)"
-echo "  SNS subscriptions: ${sub_count} (expected 12)"
+echo "  SNS topics:        ${topic_count} (expected 6)"
+echo "  SQS queues+DLQs:   ${queue_count} (expected 30 = 15 pairs)"
+echo "  SNS subscriptions: ${sub_count} (expected 15)"
 echo "  Glue schemas:      ${schema_count} (expected 13 across 2 registries)"

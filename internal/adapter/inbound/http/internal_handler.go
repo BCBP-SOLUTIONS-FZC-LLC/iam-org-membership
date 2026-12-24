@@ -618,11 +618,14 @@ func (h *InternalHandler) CheckMemberExists(c *gin.Context) {
 		return
 	}
 
-	// LLD §11.2 doesn't give I-15 any caller-identifying signal today (both
-	// iam-tender-acl and iam-delegation authenticate as the same
-	// "iam-system" internal principal) — labelled "unknown" rather than
-	// guessing which service made the call.
-	const caller = "unknown"
+	// x-caller-service is a voluntary header sent by known callers to
+	// distinguish themselves for metrics (Gap-9 fix on Delegation side sends
+	// "iam-delegation"; iam-tender-acl sends "iam-tender-acl"). Falls back to
+	// "unknown" for callers that do not send the header.
+	caller := c.GetHeader("x-caller-service")
+	if caller == "" {
+		caller = "unknown"
+	}
 
 	m, err := h.membership.CheckActiveMembership(c.Request.Context(), tenantID, userID)
 	if err != nil {

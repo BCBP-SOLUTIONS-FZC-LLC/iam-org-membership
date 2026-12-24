@@ -102,15 +102,28 @@ type groupResolutionResponse struct {
 	} `json:"dept_role_mappings"`
 	TenantRoleMappings []struct {
 		KeycloakGroupName string `json:"keycloak_group_name"`
-		RoleID            string `json:"role_id"`   // UUID string (ADR-0009)
-		RoleName          string `json:"role_name"` // resolved name from Catalog
+		RoleID            string `json:"role_id"`           // UUID string (ADR-0009)
+		RoleName          string `json:"role_name"`         // resolved name from Catalog
+		RoleDisplayName   string `json:"role_display_name"` // display name; not acted on by Core today
 	} `json:"tenant_role_mappings"`
 }
+
+// maxGroupsPerResolution is GMS's hard validation limit on the groups array
+// (DTO max=1000). Exceeding it causes GMS to return 400 VALIDATION_FAILED,
+// which Core treats as an error and falls back to stale cache or fail-open —
+// no JIT resolution at all. Truncating here preserves partial resolution
+// (the most common groups are typically first) rather than losing all of it.
+const maxGroupsPerResolution = 1000
 
 func (c *HTTPClient) ResolveGroups(ctx context.Context, tenantID uuid.UUID, groups []string) (*port.GroupResolution, error) {
 	const endpoint = "group-resolution"
 	if c.baseURL == "" {
 		return nil, errors.New("groupmappingclient: baseURL not configured — GROUP_MAPPING_BASE_URL must be set")
+	}
+	if len(groups) > maxGroupsPerResolution {
+		c.warn("groupmappingclient: group list exceeds GMS max — truncating to avoid 400 VALIDATION_FAILED",
+			"tenant_id", tenantID, "original_count", len(groups), "truncated_to", maxGroupsPerResolution)
+		groups = groups[:maxGroupsPerResolution]
 	}
 	buf, err := json.Marshal(groupResolutionRequest{Groups: groups})
 	if err != nil {
@@ -159,7 +172,12 @@ func (c *HTTPClient) ResolveGroups(ctx context.Context, tenantID uuid.UUID, grou
 	}
 	for i, t := range out.TenantRoleMappings {
 		roleID, _ := uuid.Parse(t.RoleID)
-		res.TenantRoleMappings[i] = port.ResolvedTenantRoleMapping{KeycloakGroupName: t.KeycloakGroupName, RoleID: roleID, RoleName: t.RoleName}
+		res.TenantRoleMappings[i] = port.ResolvedTenantRoleMapping{
+			KeycloakGroupName: t.KeycloakGroupName,
+			RoleID:            roleID,
+			RoleName:          t.RoleName,
+			RoleDisplayName:   t.RoleDisplayName,
+		}
 	}
 	return res, nil
 }

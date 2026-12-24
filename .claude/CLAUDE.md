@@ -68,7 +68,7 @@ go test ./test/postgres/... -run TestRLS_Case5_NoCrossTenantLeakAcrossPool -v
 
 ## Architecture
 
-Clean Architecture — dependencies point inward; outer layers never import inner layers. Full directory tree, shared library dependencies (`platform-gincommon/v2` v2.12.0, `platform-events/v2` v2.6.0, `platform-pgcommon/v2` v2.2.1, `platform-audit` v0.1.3), `RoutingPublisher` two-topic wiring, and `go-arch-lint` dependency rules are in **[`.claude/architecture.md`](architecture.md)**.
+Clean Architecture — dependencies point inward; outer layers never import inner layers. Full directory tree, shared library dependencies (`platform-gincommon/v2` v2.13.1, `platform-events/v2` v2.7.0, `platform-pgcommon/v2` v2.2.1, `platform-audit` v0.1.4), `RoutingPublisher` two-topic wiring, and `go-arch-lint` dependency rules are in **[`.claude/architecture.md`](architecture.md)**.
 
 ## Key Files to Know
 
@@ -120,7 +120,7 @@ Detailed reference docs in `.claude/`:
 - [`request-flows.md`](request-flows.md) — provisioning, delegation, delegate-impact resolution (§8.8), invite→accept (§8.10), concurrency, GDPR
 - [`operations.md`](operations.md) — security, observability, configuration, CI/CD, integration points, dependency degradation matrix
 
-Full LLD (v2.75, "Org & Membership (Core) Service — Low-Level Design", reflects the post-decomposition end-state in this file), checked into this repo: [`docs/lld/iam-lld-org-membership-service.md`](../docs/lld/iam-lld-org-membership-service.md) — §16 open-question register, §17 error taxonomy, §19 migration strategy.
+Full LLD (v2.78, "Org & Membership (Core) Service — Low-Level Design", reflects the post-decomposition end-state in this file), checked into this repo: [`docs/lld/iam-lld-org-membership-service.md`](../docs/lld/iam-lld-org-membership-service.md) — §16 open-question register, §17 error taxonomy, §19 migration strategy.
 
 Observability docs in [`docs/observability/`](../docs/observability/README.md): how the standard is implemented here, the generated metric inventory (`metric-registry.md`), renamed/removed metric names (`migration.md`) and per-alert runbooks (`runbooks.md`).
 

@@ -158,8 +158,10 @@ func (c *CatalogConsumer) handlePlanChanged(ctx context.Context, env events.Enve
 
 // roleCatalogChangedPayload is the subset of Catalog's RoleCatalogChanged
 // payload this consumer reads (ADR-0009).
+// TenantID is *string to distinguish JSON null (platform-default role changed,
+// no tenant scope) from absent/malformed (treat as invalid).
 type roleCatalogChangedPayload struct {
-	TenantID string `json:"tenant_id"`
+	TenantID *string `json:"tenant_id"`
 }
 
 // handleRoleChanged invalidates om:roles:{tenant_id} and its stale key so the
@@ -170,12 +172,24 @@ func (c *CatalogConsumer) handleRoleChanged(ctx context.Context, env events.Enve
 	if len(env.Payload) > 0 {
 		_ = json.Unmarshal(env.Payload, &payload)
 	}
-	tenantID, _ := uuid.Parse(payload.TenantID) // parse failure → uuid.Nil
-	if tenantID == uuid.Nil {
-		c.log.WarnContext(ctx, "catalog consumer: RoleCatalogChanged missing or invalid tenant_id — skipping cache eviction",
-			"event_id", env.ID, "raw_tenant_id", payload.TenantID)
-		return nil // ack — no tenant to evict for
+
+	// null tenant_id means a platform-default role changed (only display_name
+	// is mutable on platform defaults; requires_mfa and is_active are locked by
+	// catalog-admin). Staleness self-heals within the 600 s om:roles TTL —
+	// display_name freshness has no auth or policy impact. Ack cleanly.
+	if payload.TenantID == nil {
+		c.log.InfoContext(ctx, "catalog consumer: RoleCatalogChanged for platform-default role — no eviction needed (display_name only; 600 s self-heal)",
+			"event_id", env.ID)
+		return nil
 	}
+
+	tenantID, err := uuid.Parse(*payload.TenantID)
+	if err != nil || tenantID == uuid.Nil {
+		c.log.WarnContext(ctx, "catalog consumer: RoleCatalogChanged invalid tenant_id — skipping cache eviction",
+			"event_id", env.ID, "raw_tenant_id", *payload.TenantID)
+		return nil // ack — no valid tenant to evict for
+	}
+
 	primaryKey := fmt.Sprintf("om:roles:%s", tenantID)
 	staleKey := fmt.Sprintf("om:roles:stale:%s", tenantID)
 	return processOnce(ctx, c.inbox, catalogConsumerName, env, func(txCtx context.Context) error {

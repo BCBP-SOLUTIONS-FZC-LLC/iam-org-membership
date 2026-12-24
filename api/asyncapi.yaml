@@ -870,6 +870,24 @@ channels:
                         "TenantRoleGranted",
                         "TenantRoleRevoked",
                         "MembershipRevoked"] }
+
+      AUTH-9 / AE-56 automation principal contract (I-8 wire shape):
+      When I-8 returns is_automation_principal=true, the full response is:
+        is_automation_principal: true
+        roles:               []   (empty — no tenant roles)
+        departments:         []   (empty — no dept memberships)
+        feature_flags:       []   (empty — plan entitlements not applied)
+        subscription_status: ""   (empty — not derived from tenant row)
+        read_only:           false
+      AuthZ Enrichment MUST on this response:
+        1. Bypass the status=="active" guard.
+        2. Bypass I-14 MFA freshness check (no interactive session / auth_time).
+        3. Use empty or a fixed synthetic role for x-tenant-roles header.
+      Cache eviction: NO new event types are emitted for automation-principal
+      lifecycle. The entry is cached under om:memberships:{tenant}:{auto_id}
+      and evicts on TTL or on the standard membership-authz-q events if the
+      principal's tenant membership changes. I-23 (PUT /automation-principal)
+      is the only write path; eviction is TTL-based for that specific key.
     messages:
       DepartmentMembershipGranted:
         $ref: '#/components/messages/DepartmentMembershipGranted'
@@ -1360,13 +1378,17 @@ channels:
       om:departments + om:departments:stale (Gap 12). PlanCatalogChanged
       clears om:plans + om:plans:stale and sets om:plans:gen:{code} to
       the event id, which retires every cached I-8 projection of every
-      tenant on that plan (LLD §6.3, CACHE-11). Neither writes
-      tenants.feature_flags (T-9).
+      tenant on that plan (LLD §6.3, CACHE-11). RoleCatalogChanged
+      clears om:roles:{tenant_id} + om:roles:stale:{tenant_id} so the
+      next CAT-I3 round-trip fetches fresh role data (ADR-0009, LLD
+      rev 2.78). None of these writes tenants.feature_flags (T-9).
     messages:
       DepartmentCatalogChanged:
         $ref: '#/components/messages/DepartmentCatalogChanged'
       PlanCatalogChanged:
         $ref: '#/components/messages/PlanCatalogChanged'
+      RoleCatalogChanged:
+        $ref: '#/components/messages/RoleCatalogChanged'
     bindings:
       sqs:
         queue:
@@ -1947,12 +1969,12 @@ operations:
       $ref: '#/channels/catalogOrgmQueue'
     tags:
       - $ref: '#/components/tags/consumed'
-    summary: Consume Catalog Service department- and plan-catalog change events (Gap 12, LLD rev 2.39)
+    summary: Consume Catalog Service department-, plan-, and role-catalog change events (Gap 12, LLD rev 2.39/2.78)
     description: |
       Consumer: this service (iam-org-membership), catalog_consumer.go
       Producer: Catalog / Admin Config Service (iam-catalog-admin), topic iam-catalog-events
       Queue   : catalog-orgm-q  |  DLQ: catalog-orgm-q-dlq
-      Filter  : EventType IN [DepartmentCatalogChanged, PlanCatalogChanged]
+      Filter  : EventType IN [DepartmentCatalogChanged, PlanCatalogChanged, RoleCatalogChanged]
 
       DepartmentCatalogChanged → clear om:departments + om:departments:stale.
       No payload field is read and there is no processed_events dedup:
@@ -1974,10 +1996,20 @@ operations:
       (T-9), so nothing is written to Postgres. A Valkey failure returns
       an error so SQS redelivers.
 
+      RoleCatalogChanged → in one processed_events-claimed transaction
+      (consumer="catalog"):
+        Clear om:roles:{tenant_id} + om:roles:stale:{tenant_id} so the
+        next CAT-I3 round-trip fetches fresh data. tenant_id is read from
+        the payload; a missing or invalid tenant_id causes the message to
+        be acked without cache eviction (warning logged). A Valkey delete
+        failure is best-effort — the 600 s TTL self-heals (ADR-0009, LLD
+        rev 2.78).
+
       Unknown event types are acknowledged via ackUnknown (consumer="catalog").
     messages:
       - $ref: '#/channels/catalogOrgmQueue/messages/DepartmentCatalogChanged'
       - $ref: '#/channels/catalogOrgmQueue/messages/PlanCatalogChanged'
+      - $ref: '#/channels/catalogOrgmQueue/messages/RoleCatalogChanged'
 
 components:
   securitySchemes:
@@ -2011,12 +2043,13 @@ components:
         in internal/adapter/inbound/consumer/membership_event_consumer.go
         (EVT-14 recency guard, EVT-15 future-time clamp, EVT-16 tenant-
         state relay); and catalog-orgm-q (Catalog / Admin Config Service's
-        iam-catalog-events — DepartmentCatalogChanged and
-        PlanCatalogChanged, Gap 12 / LLD rev 2.39), handled by a separate
-        CatalogConsumer in
+        iam-catalog-events — DepartmentCatalogChanged, PlanCatalogChanged,
+        and RoleCatalogChanged, Gap 12 / LLD rev 2.39/2.78), handled by a
+        separate CatalogConsumer in
         internal/adapter/inbound/consumer/catalog_consumer.go with no
         EVT-14/15/16 guards — it only invalidates caches (om:departments;
-        om:plans plus the om:plans:gen:{plan} I-8 generation).
+        om:plans plus the om:plans:gen:{plan} I-8 generation;
+        om:roles:{tenant_id} for role catalog changes).
         Canonical schema ownership for anything tagged consumed sits with
         the producing service's own AsyncAPI spec, not this file — treat
         these definitions as this service's consumer-side documentation,
@@ -2992,6 +3025,41 @@ components:
               dataType: String
               description: Dynamic — envelope id. processed_events dedup key (consumer="catalog") and the new om:plans:gen:{code} value.
 
+    RoleCatalogChanged:
+      name: RoleCatalogChanged
+      title: Role Catalog Changed
+      summary: |
+        Consumed by this service on catalog-orgm-q (CatalogConsumer).
+        Published by iam-catalog-admin after every CAT-R1/CAT-R3 role
+        create/update/retire (ADR-0009, LLD rev 2.78). On receipt:
+        clears om:roles:{tenant_id} + om:roles:stale:{tenant_id} so the
+        next CAT-I3 round-trip fetches fresh role data. A missing or invalid
+        tenant_id in the payload causes the message to be acked without cache
+        eviction (warning logged — platform defaults have no tenant_id).
+      x-lifecycle:
+        status: active
+      x-owner:
+        team: team-tenant-lifecycle
+        slack: "#tenant-lifecycle"
+      tags:
+        - $ref: '#/components/tags/consumed'
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/RoleCatalogChangedEnvelope'
+      bindings:
+        sns:
+          messageAttributes:
+            EventType:
+              dataType: String
+              value: RoleCatalogChanged
+              description: Set by iam-catalog-admin. Matches the SNS filter policy on catalog-orgm-q.
+            Source:
+              dataType: String
+              description: Publishing service identifier — expected "iam-catalog-admin".
+            EventID:
+              dataType: String
+              description: Dynamic — envelope id. processed_events dedup key (consumer="catalog").
+
     TenantPlanChanged:
       name: TenantPlanChanged
       title: Tenant Plan Changed
@@ -3559,7 +3627,13 @@ components:
         level:
           type: string
           enum: [preparator, reviewer, approver]
-          description: Role-level within the department (§16 A25).
+          description: |
+            Role-level within the department (§16 A25).
+            NOTE: The I-8 HTTP response (GET /internal/users/:id/memberships)
+            serialises this same concept as "role_level" on DeptMembershipView.
+            Event consumers must decode "level"; I-8 HTTP callers must decode
+            "role_level". The two spellings are intentionally different — do not
+            conflate them when coding a consumer of this event.
         actor_id:
           type: string
           format: uuid
@@ -3696,10 +3770,12 @@ components:
           type: string
           format: uuid
           description: |
-            Principal that performed the removal. Optional — absent for
-            system-driven removals where no HTTP actor context is available
-            (unlike actor_id on the other membership events, which is
-            required).
+            Principal that performed the removal. Always present on the wire:
+            set to SystemActorID (00000000-0000-0000-0000-000000000001) for
+            system-driven removals (I-5, invitation-expiry CronJob) where no
+            HTTP actor context is available. Consumers treating it as optional
+            are correct — uuid.Nil and SystemActorID are both safe to ignore
+            for cascade purposes.
 
     MFAResetPayload:
       type: object
@@ -4351,6 +4427,68 @@ components:
           example:
             dedicated_workflow_queue: true
             require_mfa_all_users_allowed: true
+
+    RoleCatalogChangedEnvelope:
+      type: object
+      required:
+        - id
+        - type
+      description: |
+        This service's consumer-side envelope for iam-catalog-admin's
+        RoleCatalogChanged event (ADR-0009, LLD rev 2.78). Only `id` and
+        `type` are required — `tenant_id` in `data` is optional (platform-
+        default role changes carry a null tenant_id; custom role changes
+        carry the owning tenant's UUID). A missing/invalid tenant_id causes
+        the consumer to ack without eviction (warning logged).
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: RFC 4122 UUID v7 from iam-catalog-admin. processed_events dedup key under consumer="catalog".
+          example: "018f4c3e-a1b2-7000-9d3e-4f8c1a2b3d4e"
+        type:
+          type: string
+          enum:
+            - RoleCatalogChanged
+        source:
+          type: string
+          description: Publishing service identifier — expected "iam-catalog-admin".
+          example: "iam-catalog-admin"
+        time:
+          type: string
+          format: date-time
+          description: Not read by this consumer.
+          example: "2026-06-13T10:30:00Z"
+        data:
+          $ref: '#/components/schemas/RoleCatalogChangedPayload'
+
+    RoleCatalogChangedPayload:
+      type: object
+      additionalProperties: true
+      description: |
+        Consumer copy of Catalog's RoleCatalogChanged payload. Only
+        `tenant_id` is read by this service (catalog_consumer.go
+        handleRoleChanged) to scope the om:roles:{tenant_id} eviction.
+        A null or missing tenant_id is valid for platform-default role
+        changes — the consumer acks without eviction in that case.
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            UUID of the tenant whose custom role changed, or null/absent for
+            platform-default role changes. The only field read by this consumer.
+          example: "018f4c3e-a1b2-7000-9d3e-4f8c1a2b3d5a"
+        role_id:
+          type: string
+          format: uuid
+          description: UUID of the role that changed. Not read by this consumer — present for downstream consumers.
+          example: "018f4c3e-a1b2-7000-9d3e-4f8c1a2b3d6b"
+        change_type:
+          type: string
+          enum: [created, updated, retired]
+          description: Type of change. Not read by this consumer.
 
     TenantPlanChangedPayload:
       type: object

@@ -5,6 +5,18 @@ env:
   APP_ENV: "staging"
   LOG_LEVEL: "info"
   OTEL_TRACES_SAMPLER_RATIO: "0.5"
+  # Catalog service — fail-closed (catalog_unavailable 503 on cold-cache + live failure).
+  # Must be set; empty string causes all department/plan validations to hard-fail.
+  CATALOG_ADMIN_BASE_URL: "http://iam-catalog-admin.iam.svc.cluster.local:8081"
+  # Delegation service — fails open (§8.8.4 dept-scope precision degrades to
+  # tenant-wide scoping when unset). DLG-OM-GAP-001: without this URL the
+  # dept-delegate precision lookup never fires and every dept-membership
+  # removal cascades to tenant-wide impact (never a hard failure).
+  DELEGATION_BASE_URL: "http://iam-delegation.iam.svc.cluster.local:8080"
+  # Token Service (AUTH-9/IB-3) — fails open (structural FK bar is the
+  # primary guarantee; unset degrades to allowing invite/assign/reconcile
+  # without the TS-5 service-account check, never a hard failure).
+  TOKEN_SERVICE_BASE_URL: "http://iam-token-service.iam.svc.cluster.local:8080"
 
 # CD-19: Commercial domain callers admitted in staging exactly as in prod —
 # NetworkPolicy (L3/L4) AND the Istio AuthorizationPolicy (L7 mTLS), so the

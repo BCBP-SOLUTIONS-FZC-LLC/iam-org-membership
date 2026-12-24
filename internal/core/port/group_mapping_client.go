@@ -52,4 +52,5 @@ type ResolvedTenantRoleMapping struct {
 	KeycloakGroupName string
 	RoleID            uuid.UUID // Catalog role UUID (member excluded — GTRM-6)
 	RoleName          string    // resolved role name from Catalog
+	RoleDisplayName   string    // display name from Catalog; not used by Core today but preserved for future callers
 }

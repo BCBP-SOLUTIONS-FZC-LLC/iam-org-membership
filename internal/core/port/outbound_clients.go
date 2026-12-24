@@ -201,7 +201,8 @@ type CatalogDepartment struct {
 }
 
 // CatalogPlan mirrors catalog-admin-config's wire shape for a single plan
-// row (its PlanResponse DTO).
+// row (its PlanResponse DTO, CAT-I2). Fields not currently read by Core are
+// kept here so callers can access them without a schema change.
 type CatalogPlan struct {
 	Code                  domain.TenantPlan
 	DisplayName           string
@@ -212,15 +213,26 @@ type CatalogPlan struct {
 	CustomBranding        string
 	FeatureSet            map[string]any
 	RecordVersion         int64
+	// Fields below are published by Catalog but not currently acted on by Core.
+	// Stored here so they are available to future callers without a re-fetch.
+	LLMTokenQuotaMonthly    int64
+	APIRequestBudgetMonthly int64
+	APIRateLimitRPS         int
+	AuditQueryWindowDays    int
+	ModelTier               string
+	TrialProfiles           []string
 }
 
 // CatalogRole mirrors catalog-admin-config's wire shape for a single role
 // row from CAT-I3 (ADR-0009 Option C). TenantID is nil for platform defaults.
+// IsAssignable is false for derived roles (e.g. "member") — ReconcileRoles
+// rejects any role with IsAssignable=false.
 type CatalogRole struct {
-	ID          uuid.UUID
-	TenantID    *uuid.UUID
-	Name        string
-	DisplayName string
-	RequiresMFA bool
-	IsActive    bool
+	ID           uuid.UUID
+	TenantID     *uuid.UUID
+	Name         string
+	DisplayName  string
+	RequiresMFA  bool
+	IsActive     bool
+	IsAssignable bool
 }

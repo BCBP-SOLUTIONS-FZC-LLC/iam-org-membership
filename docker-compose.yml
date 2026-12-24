@@ -27,11 +27,18 @@ services:
       # userlist knows only the app role.
       MIGRATION_DATABASE_URL: postgres://org_membership_migrator:devpassword@postgres:5432/org_membership?sslmode=disable
       SYSTEM_DATABASE_URL: postgres://org_membership_migrator:devpassword@postgres:5432/org_membership?sslmode=disable
-      # Catalog / Admin Config Service (iam-catalog-admin) on the host, as in
-      # .env-example. Required: the server will not start without it. Catalog
-      # is the one fail-closed dependency, so department/plan writes answer
-      # 503 catalog_unavailable while it is not running.
-      CATALOG_ADMIN_BASE_URL: http://host.docker.internal:8084
+      # Catalog / Admin Config Service (iam-catalog-admin) — fail-closed:
+      # department/plan writes answer 503 catalog_unavailable while it is down.
+      CATALOG_ADMIN_BASE_URL: http://catalog-admin:8081
+      # Outbound service clients (fail-open except Catalog).
+      AUDIT_LOG_BASE_URL: http://audit-log:8088
+      REALM_PROVISIONER_BASE_URL: http://realm-provisioner:8080
+      # GM-I1 is served on group-mapping's INTERNAL_HTTP_PORT (8081), not 8080.
+      GROUP_MAPPING_BASE_URL: http://group-mapping:8081
+      DELEGATION_BASE_URL: http://delegation:8080
+      TOKEN_SERVICE_BASE_URL: http://token-service:8080
+      # catalog-orgm-q consumer (optional locally; caches TTL-only when unset).
+      SQS_CATALOG_ORGM_QUEUE_URL: http://floci:4566/000000000000/catalog-orgm-q
       VALKEY_URL: redis:6379
       SNS_TOPIC_MEMBERSHIP_ARN: arn:aws:sns:ap-south-1:000000000000:iam-membership-events
       SNS_TOPIC_TENANT_ARN: arn:aws:sns:ap-south-1:000000000000:iam-tenant-events
@@ -67,6 +74,8 @@ services:
         condition: service_healthy
       floci:
         condition: service_healthy
+      catalog-admin:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
       interval: 10s
@@ -90,6 +99,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+      - ./scripts/init-dep-dbs.sh:/docker-entrypoint-initdb.d/init-dep-dbs.sh
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d org_membership"]
       interval: 5s
@@ -213,6 +223,305 @@ services:
       AWS_ENDPOINT_URL: http://floci:4566
       PORT: "4500"
     depends_on:
+      floci:
+        condition: service_healthy
+
+  keycloak:
+    # Keycloak — identity provider / JWT issuer. start-dev mode: HTTP only,
+    # embedded H2 database (no external DB needed), hot-reload. Not a hard
+    # dependency of `app` — this service receives user identity via gateway-
+    # injected headers (x-user-id, x-tenant-id), so it starts independently.
+    # Admin console: http://localhost:8089 (admin / devpassword).
+    # Port 8089 avoids conflicts: 8082 Workflow, 8083 Realm Provisioner,
+    # 8084 Catalog Admin, 8085 Group Mapping, 8086 Delegation,
+    # 8087 Token Service, 8088 Audit Log (.env-example conventions).
+    image: quay.io/keycloak/keycloak:26.1
+    command: start-dev
+    ports:
+      - "8089:8080"
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: devpassword
+      KC_HEALTH_ENABLED: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  # ── Dependency services (real images) ─────────────────────────────────────
+
+  catalog-admin:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-catalog-admin:main
+    platform: linux/amd64
+    container_name: orgm-dep-catalog-admin
+    ports:
+      - "8084:8081"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-catalog-admin
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8081"
+      METRICS_PORT: "9091"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/catalog_admin?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/catalog_admin?sslmode=disable
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: postgres
+      PG_PASSWORD: devpassword
+      PG_DBNAME: catalog_admin
+      PG_SSLMODE: disable
+      PG_MAX_CONNS: "10"
+      PG_BOUNCER_MODE: "false"
+      VALKEY_URL: redis:6379
+      CATALOG_TTL_SECONDS: "60"
+      # Publish catalog-change events (NoopCodec — no Glue registry needed).
+      CATALOG_SNS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:iam-catalog-events
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      RUN_MIGRATIONS: "true"
+      LOG_LEVEL: info
+      OTEL_TRACES_EXPORTER: none
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  audit-log:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-audit-log:main
+    platform: linux/amd64
+    container_name: orgm-dep-audit-log
+    ports:
+      - "8088:8088"
+    environment:
+      APP_ENV: dev
+      SERVICE_NAME: iam-audit-log
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8088"
+      METRICS_PORT: "9092"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/audit?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/audit?sslmode=disable
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      RUN_MIGRATIONS: "true"
+      LOG_LEVEL: info
+      OTEL_TRACES_EXPORTER: none
+    depends_on:
+      postgres:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8088/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  realm-provisioner:
+    # Minimal config following commercial-entailment pattern — keycloak and
+    # openbao are NOT hard dependencies here; the service starts without them
+    # and fails-open on those integrations until configured.
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-realm-provisioner:main
+    platform: linux/amd64
+    container_name: orgm-dep-realm-provisioner
+    ports:
+      - "8083:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-realm-provisioner
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8080"
+      METRICS_PORT: "9093"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/provisioner?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/provisioner?sslmode=disable
+      VALKEY_URL: redis:6379
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      CATALOG_ADMIN_BASE_URL: http://catalog-admin:8081
+      RUN_MIGRATIONS: "true"
+      LOG_LEVEL: info
+      OTEL_TRACES_EXPORTER: none
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+      catalog-admin:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  group-mapping:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-group-mapping:main
+    platform: linux/amd64
+    container_name: orgm-dep-group-mapping
+    ports:
+      # Main HTTP on 8085; internal endpoint (GM-I1) on 8081 is reachable
+      # within the compose network at group-mapping:8081 (no host mapping needed).
+      - "8085:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-group-mapping
+      OBSERVABILITY_DOMAIN: iam
+      HTTP_PORT: "8080"
+      INTERNAL_HTTP_PORT: "8081"
+      METRICS_PORT: "9094"
+      ENVIRONMENT: development
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/group_mapping?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/group_mapping?sslmode=disable
+      AUDIT_DRAINER_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/group_mapping?sslmode=disable
+      VALKEY_ADDR: redis:6379
+      CATALOG_SERVICE_BASE_URL: http://catalog-admin:8081
+      SQS_QUEUE_URL: http://floci:4566/000000000000/tenant-lifecycle-groupmap-q
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      LOG_LEVEL: info
+      OTEL_TRACES_EXPORTER: none
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+      catalog-admin:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  delegation:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-delegation:main
+    platform: linux/amd64
+    container_name: orgm-dep-delegation
+    ports:
+      - "8086:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-delegation
+      OBSERVABILITY_DOMAIN: iam
+      HTTP_PORT: "8080"
+      METRICS_PORT: "9095"
+      ENVIRONMENT: dev
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/delegation?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/delegation?sslmode=disable
+      SYSTEM_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/delegation?sslmode=disable
+      PG_MAX_CONNS: "10"
+      PG_MIN_CONNS: "2"
+      PG_BOUNCER_MODE: "false"
+      PG_STATEMENT_TIMEOUT: "5s"
+      VALKEY_ADDR: redis:6379
+      # NoopCodec — iam-delegation-events Glue registry not provisioned here.
+      SNS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:iam.delegation.events
+      CASCADE_QUEUE_URL: http://floci:4566/000000000000/delegation-cascade-q
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      ORG_MEMBERSHIP_BASE_URL: http://app:8080
+      ORG_MEMBERSHIP_MEMBERSHIP_CHECK_TIMEOUT_MS: "3000"
+      USER_PROFILE_BASE_URL: http://host.docker.internal:8080
+      USER_PROFILE_TIMEOUT_MS: "3000"
+      OUTBOX_POLL_INTERVAL: 500ms
+      OUTBOX_BATCH_SIZE: "50"
+      OUTBOX_MAX_ATTEMPTS: "5"
+      OUTBOX_DRAIN_TIMEOUT: 30s
+      OUTBOX_PUBLISH_CONCURRENCY: "4"
+      OUTBOX_PUBLISH_TIMEOUT: 10s
+      OUTBOX_STARTUP_JITTER: 2s
+      OUTBOX_CLAIM_LEASE_DURATION: 10m
+      OTEL_TRACES_EXPORTER: none
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  token-service:
+    # iam-token-service — service account management. fail-open dependency:
+    # org-membership degrades gracefully if unreachable. The runtime image is
+    # distroless (no shell), so no healthcheck is possible — probe from host:
+    #   curl -fsS http://localhost:8087/readyz
+    # OpenBao Kubernetes-auth login will not succeed without a cluster; real
+    # credential operations require seeding OpenBao by hand after startup.
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-token-service:main
+    platform: linux/amd64
+    container_name: orgm-dep-token-service
+    ports:
+      - "8087:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-token-service
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8080"
+      METRICS_PORT: "9096"
+      LOG_LEVEL: info
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: postgres
+      PG_PASSWORD: devpassword
+      PG_DBNAME: serviceaccount
+      PG_SSLMODE: disable
+      PG_MAX_CONNS: "10"
+      PG_BOUNCER_MODE: "false"
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/serviceaccount?sslmode=disable
+      # NoopCodec — iam-serviceaccount-events Glue registry not provisioned here.
+      SNS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:iam-serviceaccount-events
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OUTBOX_POLL_INTERVAL: 500ms
+      OUTBOX_BATCH_SIZE: "50"
+      OUTBOX_MAX_ATTEMPTS: "5"
+      OUTBOX_DRAIN_TIMEOUT: 30s
+      OUTBOX_PUBLISH_CONCURRENCY: "4"
+      OUTBOX_PUBLISH_TIMEOUT: 10s
+      OUTBOX_STARTUP_JITTER: 2s
+      OUTBOX_CLAIM_LEASE_DURATION: 10m
+      OTEL_TRACES_EXPORTER: none
+    depends_on:
+      postgres:
+        condition: service_healthy
       floci:
         condition: service_healthy
 

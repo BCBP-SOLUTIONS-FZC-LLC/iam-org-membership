@@ -23,13 +23,16 @@ const (
 // Platform defaults have a nil TenantID; tenant custom roles have a non-nil one.
 // RequiresMFA drives the CONFIGURE_TOTP decision on invitation and the
 // MFA freshness gate in AuthZ Enrichment.
+// IsAssignable is false for derived roles (e.g. "member") that Catalog marks
+// non-assignable — ReconcileRoles rejects any desired role with IsAssignable=false.
 type CatalogRole struct {
-	ID          uuid.UUID
-	TenantID    *uuid.UUID // nil for platform defaults
-	Name        string
-	DisplayName string
-	RequiresMFA bool
-	IsActive    bool
+	ID           uuid.UUID
+	TenantID     *uuid.UUID // nil for platform defaults
+	Name         string
+	DisplayName  string
+	RequiresMFA  bool
+	IsActive     bool
+	IsAssignable bool
 }
 
 // TenantRoleView is the per-role element in the I-8 response (ADR-0009).

@@ -150,6 +150,10 @@ env:
   CATALOG_ADMIN_TIMEOUT_MS: "3000"
   # group-mapping (ADR-0007 Wave 2) — fails open on I-10 JIT resolution;
   # see internal/adapter/outbound/groupmappingclient.
+  # IMPORTANT: must point to GMS's INTERNAL port (8081), NOT the public
+  # API port (8080). /internal/* routes are only served on 8081; pointing
+  # to 8080 returns 404 and silently disables all JIT group resolution.
+  # Example: http://iam-group-mapping.iam.svc.cluster.local:8081
   GROUP_MAPPING_BASE_URL: ""
   GROUP_MAPPING_TIMEOUT_MS: "300"
   # delegation (ADR-0008 v2) — fails open on the §8.8.4 dept-scope
