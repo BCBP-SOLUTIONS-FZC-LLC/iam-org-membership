@@ -1,7 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "TenantIdentityProvisionedPayload",
-  "$comment": "Consumer-side extract of iam-realm-provisioner's TenantIdentityProvisioned schema. Fields 'realm' and 'realm_type' are intentionally omitted from required[] — this service does not read them (see membership_event_consumer.go). Both fields are present in RP's authoritative schema; additionalProperties:true ensures real events pass validation on both sides.",
   "type": "object",
   "required": [
     "tenant_id",
