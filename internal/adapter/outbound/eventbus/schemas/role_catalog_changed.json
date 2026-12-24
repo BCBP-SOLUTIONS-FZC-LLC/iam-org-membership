@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RoleCatalogChangedPayload",
+  "$comment": "Consumer-side extract of iam-catalog-admin's RoleCatalogChanged schema (ADR-0009, LLD rev 2.78). Only tenant_id is read by this service (catalog_consumer.go handleRoleChanged) to scope the om:roles:{tenant_id} eviction. Null tenant_id means a platform-default role changed — consumer acks without eviction (600 s self-heal).",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "tenant_id": {
+      "type": ["string", "null"],
+      "format": "uuid",
+      "description": "UUID of the tenant whose custom role changed, or null for platform-default role changes. The only field read by this consumer."
+    },
+    "role_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUID of the role that changed. Not read by this consumer."
+    },
+    "change_type": {
+      "type": "string",
+      "enum": ["created", "updated", "retired"],
+      "description": "Type of change. Not read by this consumer."
+    }
+  }
+}
