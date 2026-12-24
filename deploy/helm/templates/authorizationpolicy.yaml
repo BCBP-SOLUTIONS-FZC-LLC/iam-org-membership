@@ -125,9 +125,9 @@ spec:
             methods: ["GET"]
             paths:
               - "*/departments"
-              - "*/owner-contact"
               - "*/eligibility"
               - "*/members"
+              - "*/owner-contact"
             notPaths:
               - "/api/v1/tenants/*"
     {{- end }}

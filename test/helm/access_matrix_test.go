@@ -123,8 +123,9 @@ var wantWorkflowOps = []op{
 // I-19 GET */eligibility (B24: deliverable owner assignment checks),
 // C-IAM-5 GET */members (B25: approval notification recipient lookups);
 // notPaths excluding the public /api/v1/tenants/* surface.
+// Paths are listed in alphabetical order matching Helm's rendered output.
 var wantTenderOps = []op{
-	{Methods: []string{"GET"}, Paths: []string{"*/departments", "*/owner-contact", "*/eligibility", "*/members"}, NotPaths: []string{"/api/v1/tenants/*"}},
+	{Methods: []string{"GET"}, Paths: []string{"*/departments", "*/eligibility", "*/members", "*/owner-contact"}, NotPaths: []string{"/api/v1/tenants/*"}},
 }
 
 // The existing-callers namespace rule — the only rule with no path limit.
