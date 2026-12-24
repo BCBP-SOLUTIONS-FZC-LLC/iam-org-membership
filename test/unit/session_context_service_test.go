@@ -57,13 +57,13 @@ func (c *scRoleCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogR
 }
 func (c *scRoleCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
 	if roleID == uuid.Nil {
-		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenantAdmin, IsActive: true}, nil
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenantAdmin, IsActive: true, IsAssignable: true}, nil
 	}
 	return nil, nil
 }
 func (c *scRoleCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
 	if name == domain.RoleTenantAdmin {
-		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenantAdmin, IsActive: true}, nil
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenantAdmin, IsActive: true, IsAssignable: true}, nil
 	}
 	return nil, nil
 }

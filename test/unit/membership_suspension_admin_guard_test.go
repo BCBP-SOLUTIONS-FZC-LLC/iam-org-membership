@@ -107,16 +107,16 @@ type wsCatalog struct{}
 
 func (c *wsCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
 	return []domain.CatalogRole{
-		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true},
-		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true},
-		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false},
+		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false, IsAssignable: true},
 	}, nil
 }
 func (c *wsCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
 	for _, r := range []domain.CatalogRole{
-		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true},
-		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true},
-		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false},
+		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false, IsAssignable: true},
 	} {
 		if r.ID == roleID {
 			return &r, nil
@@ -126,9 +126,9 @@ func (c *wsCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.Ca
 }
 func (c *wsCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
 	for _, r := range []domain.CatalogRole{
-		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true},
-		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true},
-		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false},
+		{ID: wsOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: wsAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: wsTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false, IsAssignable: true},
 	} {
 		if r.Name == name {
 			return &r, nil
