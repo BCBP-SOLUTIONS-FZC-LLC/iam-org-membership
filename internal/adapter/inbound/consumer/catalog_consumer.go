@@ -183,8 +183,11 @@ func (c *CatalogConsumer) handleRoleChanged(ctx context.Context, env events.Enve
 		return nil
 	}
 
-	tenantID, parseErr := uuid.Parse(*payload.TenantID)
-	if parseErr != nil || tenantID == uuid.Nil {
+	// uuid.Parse failure always yields uuid.Nil, so checking tenantID == uuid.Nil
+	// covers both malformed strings and the zero UUID without an error variable
+	// that would trigger the nilerr linter (error != nil → return nil).
+	tenantID, _ := uuid.Parse(*payload.TenantID)
+	if tenantID == uuid.Nil {
 		c.log.WarnContext(ctx, "catalog consumer: RoleCatalogChanged invalid tenant_id — skipping cache eviction",
 			"event_id", env.ID, "raw_tenant_id", *payload.TenantID)
 		return nil // ack — no valid tenant to evict for
