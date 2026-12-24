@@ -6,8 +6,7 @@
   "properties": {
     "tenant_id": {
       "type": "string",
-      "format": "uuid",
-      "nullable": true
+      "format": "uuid"
     },
     "role_id": {
       "type": "string",
@@ -15,7 +14,11 @@
     },
     "change_type": {
       "type": "string",
-      "enum": ["created", "updated", "retired"]
+      "enum": [
+        "created",
+        "updated",
+        "retired"
+      ]
     }
   }
 }
