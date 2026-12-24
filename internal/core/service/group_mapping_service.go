@@ -324,7 +324,10 @@ func (s *GroupMappingService) resolveMappings(ctx context.Context, tenantID uuid
 	}
 	tr := make([]domain.GroupTenantRoleMapping, len(res.TenantRoleMappings))
 	for i, t := range res.TenantRoleMappings {
-		tr[i] = domain.GroupTenantRoleMapping{TenantID: tenantID, KeycloakGroupName: t.KeycloakGroupName, RoleID: t.RoleID, RoleName: t.RoleName}
+		tr[i] = domain.GroupTenantRoleMapping{
+			TenantID: tenantID, KeycloakGroupName: t.KeycloakGroupName,
+			RoleID: t.RoleID, RoleName: t.RoleName, RoleDisplayName: t.RoleDisplayName,
+		}
 	}
 	s.setCachedResolution(ctx, tenantID, dm, dr, tr)
 	return dm, dr, tr

@@ -6,6 +6,14 @@ env:
   LOG_LEVEL: "debug"
   OTEL_TRACES_SAMPLER_RATIO: "1.0"   # full sampling in dev
   DOCS_ENABLED: "true"
+  # Catalog service — fail-closed. Must be set even in dev; empty string
+  # causes all department/plan validations to hard-fail.
+  CATALOG_ADMIN_BASE_URL: "http://iam-catalog-admin.iam.svc.cluster.local:8081"
+  # Delegation service — fails open in dev (dept-scope precision degrades to
+  # tenant-wide when unset). DLG-OM-GAP-001.
+  DELEGATION_BASE_URL: "http://iam-delegation.iam.svc.cluster.local:8080"
+  # Token Service (AUTH-9/IB-3) — fails open in dev.
+  TOKEN_SERVICE_BASE_URL: "http://iam-token-service.iam.svc.cluster.local:8080"
 
 # CD-19: Commercial domain callers admitted in dev for integration testing.
 # Istio is not deployed in dev; NetworkPolicy is the sole L3/L4 enforcement.

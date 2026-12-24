@@ -36,12 +36,12 @@ func (c *lmbCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole
 		return nil, c.err
 	}
 	return []domain.CatalogRole{
-		{ID: lmbDirectorRoleID, Name: "director", DisplayName: "Director", RequiresMFA: true, IsActive: true},
+		{ID: lmbDirectorRoleID, Name: "director", DisplayName: "Director", RequiresMFA: true, IsActive: true, IsAssignable: true},
 	}, nil
 }
 func (c *lmbCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
 	if roleID == lmbDirectorRoleID {
-		r := domain.CatalogRole{ID: lmbDirectorRoleID, Name: "director", IsActive: true}
+		r := domain.CatalogRole{ID: lmbDirectorRoleID, Name: "director", IsActive: true, IsAssignable: true}
 		return &r, nil
 	}
 	return nil, nil

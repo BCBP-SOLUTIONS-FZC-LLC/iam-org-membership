@@ -268,10 +268,12 @@ spec:
         - port: 4317
           protocol: TCP
 
-    # Allow HTTP to the three outbound services (Workflow, User Profile,
-    # Realm Provisioner) via cluster DNS. Restrict to their default 8080 port;
-    # the containing namespaceSelector is unconstrained so this works across
-    # the iam namespace and the workflow namespace.
+    # Allow HTTP to outbound services via cluster DNS:
+    #   port 8080 — Workflow, Realm Provisioner, Delegation, Token Service,
+    #               Group Mapping (public), User Profile
+    #   port 8081 — Catalog Admin (internal engine), Group Mapping (internal engine)
+    # The namespaceSelector is unconstrained so this works across the iam
+    # namespace and service-specific namespaces (workflow-app, etc.).
     - ports:
         - port: 8080
           protocol: TCP

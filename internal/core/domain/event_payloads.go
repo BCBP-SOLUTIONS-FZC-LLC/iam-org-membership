@@ -21,8 +21,11 @@ type DepartmentMembershipGrantedPayload struct {
 	UserID       uuid.UUID `json:"user_id"`
 	TenantID     uuid.UUID `json:"tenant_id"`
 	DepartmentID uuid.UUID `json:"department_id"`
-	Level        DeptRole  `json:"level"`
-	ActorID      uuid.UUID `json:"actor_id"`
+	// Level serialises as "level" on the event wire (iam.membership.events).
+	// The I-8 HTTP response (DeptMembershipView) uses "role_level" for the same
+	// concept — the two spellings differ intentionally across the two contracts.
+	Level   DeptRole  `json:"level"`
+	ActorID uuid.UUID `json:"actor_id"`
 }
 
 type DepartmentMembershipRevokedPayload struct {

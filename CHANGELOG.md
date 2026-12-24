@@ -6,6 +6,30 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added / Fixed (2026-12-24 — Cross-service compatibility audit: ADR-0009 integration gaps + dependency alignment)
+
+- **`CatalogRole.IsAssignable bool`** — decoded from CAT-I3 `is_assignable` field and propagated through `port.CatalogRole`, `domain.CatalogRole`, `catalog_service.go`, and `membership_service.go`. `ReconcileRoles` (P-28) now rejects any role with `IsAssignable=false` with `400 invalid_role`; previously only the `member` role was guarded by name check.
+- **6 missing `CatalogPlan` fields** — `LLMTokenQuotaMonthly`, `APIRequestBudgetMonthly`, `APIRateLimitRPS`, `AuditQueryWindowDays`, `ModelTier`, `TrialProfiles` decoded from CAT-I2 and preserved in `port.CatalogPlan`. Previously silently zero-valued.
+- **`GroupTenantRoleMapping.RoleDisplayName`** — decoded from GM-I1 `role_display_name` field, propagated through `port.ResolvedTenantRoleMapping` and `domain.GroupTenantRoleMapping`. Not acted on by Core today; available for future callers without a re-fetch.
+- **`>1000` groups cap guard** — `groupmappingclient.ResolveGroups` now truncates `groups` to 1000 with a warn log before the GM-I1 HTTP call. GMS rejects arrays exceeding 1000 with `400 VALIDATION_FAILED`; truncation preserves partial resolution instead of degrading to fail-open entirely.
+- **`roleCatalogChangedPayload.TenantID *string`** — changed from `string` to `*string` in `catalog_consumer.go`. JSON `null` (platform-default role changed) now logs `Info` with a 600 s self-heal note instead of a spurious `Warn`. Invalid/absent UUID still logs `Warn`. Closes the hand-off item from `iam-catalog-admin` (handoff-02-org-membership-role-gaps.md Gap 2).
+- **`RoleCatalogChanged` in `api/asyncapi.yaml`** — added to `catalogOrgmQueue` channel messages, `consumeCatalogOrgm` operation (filter, description, messages list), `components/messages/RoleCatalogChanged`, and new schemas `RoleCatalogChangedEnvelope` + `RoleCatalogChangedPayload`. Syncs the asyncapi spec with the already-live consumer code (ADR-0009 LLD rev 2.78).
+- **`CATALOG_ADMIN_BASE_URL`** added to `values-dev/staging/prod.yaml` (`http://iam-catalog-admin.iam.svc.cluster.local:8081`). Previously empty in all envs; Catalog is fail-closed so an empty URL caused `catalog_unavailable` 503 on every dept/plan validation write path.
+- **`DELEGATION_BASE_URL`** added to `values-dev/staging/prod.yaml` (`http://iam-delegation.iam.svc.cluster.local:8080`). Closes `DLG-OM-GAP-001`; the §8.8.4 dept-scope removal-precision lookup (WFI-11) had silently never fired in any environment.
+- **`TOKEN_SERVICE_BASE_URL`** added to `values-dev/staging/prod.yaml` (`http://iam-token-service.iam.svc.cluster.local:8080`). AUTH-9 TS-5 service-account check had silently never fired in any environment.
+- **I-15 `x-caller-service` header** — `CheckMemberExists` handler now reads `x-caller-service` header as the `caller` metric label for `iam_org_membership_member_exists_check_total`. Falls back to `"unknown"`. Surfaces Delegation's Gap-9 fix (`x-caller-service: iam-delegation`) in metrics.
+- **`trial_reactivated.json` consumed schema tightened** — added `required: [tenant_id, new_trial_ends_at]`, `format: date-time` on `new_trial_ends_at`, and `reason` enum `[trial_reactivation, conversion_revert]` to match RP's production schema.
+- **`tenant_identity_provisioned.json`** — added `$comment` explaining the intentional omission of `realm` and `realm_type` from `required[]`.
+- **asyncapi.yaml `MembershipRevoked.actor_id` description corrected** — was "absent for system-driven removals"; corrected to "always present on the wire, set to SystemActorID for system-driven removals".
+- **asyncapi.yaml `DepartmentMembershipGrantedPayload.level` cross-reference** — added note that this event field is `"level"` while the I-8 HTTP response uses `"role_level"` for the same concept; the two spellings are intentional.
+- **asyncapi.yaml `membership-authz-q` AE-56 contract block** — documents the full I-8 automation principal wire shape, bypass rules (status guard, MFA check), synthetic role handling, and cache eviction behaviour for authz-enrichment (AE-56 hand-off).
+- **`authz_service.go` GetMembership AE-56 comment** — full contract documented inline: empty roles/departments/feature_flags, empty subscription_status, bypass obligations for authz-enrichment callers.
+- **`networkpolicy.yaml` egress comment** — updated from "three outbound services" to list all 7 current outbound services (Workflow, Realm Provisioner, Delegation, Token Service, Group Mapping, Catalog Admin, User Profile) with correct ports (8080/8081).
+- **LLD §16 OQ-13** — formally registers the 600 s `om:grm`/`om:gdm`/`om:gtrm` TTL-only invalidation as an accepted limitation (GMS publishes no invalidation signal; GMS LLD §6/GM-D3).
+- **`api-caching-events.md` updated** — `om:grm`, `om:gdm`, `om:gtrm` invalidation cells reference OQ-13 and state the accepted limitation explicitly.
+- **`init-floci.sh` queue count corrected** — expected echo was `32 = 16 pairs`; corrected to `30 = 15 pairs` (15 `create_queue_with_dlq` calls).
+- **Platform library upgrades** — `platform-gincommon/v2` v2.12.0 → v2.13.1, `platform-events/v2` v2.6.0 → v2.7.0, `platform-audit` v0.1.3 → v0.1.4. `platform-pgcommon/v2` unchanged at v2.2.1.
+
 ### Added (2026-12-22 — ADR-0009 Option C: Company Defined Roles, LLD rev 2.78, migration 000015)
 
 - **Migration `000015_tenant_roles_role_id`** — drops `tenant_roles.role_code` (the `tenant_role` Postgres enum) and replaces it with `role_id uuid NOT NULL`. Drops `uq_tenant_roles_active` and `idx_tenant_roles_role`; creates `uq_tenant_roles_user_role (tenant_id, user_id, role_id) WHERE deleted_at IS NULL` and `idx_tenant_roles_role_id`. Adds `CHECK (role_id != uuid.Nil)`. Changes `pending_invitations.initial_tenant_roles` from `tenant_role[]` to `uuid[]`. Drops the `tenant_role` Postgres enum.

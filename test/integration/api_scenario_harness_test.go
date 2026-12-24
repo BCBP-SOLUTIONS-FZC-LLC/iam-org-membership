@@ -81,10 +81,10 @@ func (c *scenarioCatalogClient) Plans(_ context.Context) ([]port.CatalogPlan, er
 
 func (c *scenarioCatalogClient) Roles(_ context.Context, _ uuid.UUID) ([]port.CatalogRole, error) {
 	return []port.CatalogRole{
-		{ID: ScenarioOwnerRoleID, Name: "tenant_owner", DisplayName: "Owner", IsActive: true, RequiresMFA: true},
-		{ID: ScenarioAdminRoleID, Name: "tenant_admin", DisplayName: "Admin", IsActive: true},
-		{ID: ScenarioTenderRoleID, Name: "tender_admin", DisplayName: "Tender Admin", IsActive: true},
-		{ID: ScenarioMemberRoleID, Name: "member", DisplayName: "Member", IsActive: true},
+		{ID: ScenarioOwnerRoleID, Name: "tenant_owner", DisplayName: "Owner", IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: ScenarioAdminRoleID, Name: "tenant_admin", DisplayName: "Admin", IsActive: true, IsAssignable: true},
+		{ID: ScenarioTenderRoleID, Name: "tender_admin", DisplayName: "Tender Admin", IsActive: true, IsAssignable: true},
+		{ID: ScenarioMemberRoleID, Name: "member", DisplayName: "Member", IsActive: true, IsAssignable: false},
 	}, nil
 }
 

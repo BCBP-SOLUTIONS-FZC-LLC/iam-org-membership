@@ -505,6 +505,10 @@ func (s *MembershipService) ReconcileRoles(ctx context.Context, tenantID, userID
 				return nil, nil, domain.NewError(domain.ErrInvalidRole, "member cannot be granted; it is derived").
 					WithDetails(map[string]any{"code": "invalid_role"})
 			}
+			if !cr.IsAssignable {
+				return nil, nil, domain.NewError(domain.ErrInvalidRole, "role is not assignable").
+					WithDetails(map[string]any{"code": "invalid_role", "role_id": roleID})
+			}
 		}
 	}
 

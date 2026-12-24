@@ -101,6 +101,29 @@ func readOnlyForStatus(status domain.SubscriptionStatus) bool {
 // om:plans:gen:{plan} (CACHE-11, LLD §6.3): a PlanCatalogChanged for that
 // plan has landed since the entry was built, so its feature_flags may carry
 // the old planDefaults.
+//
+// AUTH-9 / AE-56 automation principal contract (Option A §6.2.3.10):
+// When userID matches tenants.automation_principal_id the response is:
+//
+//	is_automation_principal: true
+//	roles:          [] (empty — service accounts hold no tenant roles)
+//	departments:    [] (empty — service accounts hold no dept memberships)
+//	feature_flags:  [] (empty — plan entitlements do not apply)
+//	subscription_status: "" (empty — not derived from tenant row)
+//	read_only:      false
+//
+// Callers (authz-enrichment) MUST:
+//  1. Detect is_automation_principal=true and bypass the status=="active" guard.
+//  2. Bypass the I-14 MFA freshness check entirely — automation principals
+//     have no interactive session and no auth_time.
+//  3. Synthesise x-tenant-roles as empty or a fixed "automation_service"
+//     sentinel — no roles are returned from this endpoint.
+//
+// Cache eviction: the automation principal entry is cached under the standard
+// om:memberships:{tenant}:{user} key (same TTL). It is NOT evicted by membership
+// events (the principal has no membership row). Eviction happens on TTL expiry
+// or when tenants.automation_principal_id is updated via I-23 — authz-enrichment
+// should not subscribe to any new event types for this path (AE-56).
 func (s *AuthZService) GetMembership(ctx context.Context, tenantID, userID uuid.UUID) (*MembershipProjection, error) {
 	cached, gens := s.getCached(ctx, tenantID, userID)
 	if cached != nil {

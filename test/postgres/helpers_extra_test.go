@@ -249,18 +249,18 @@ type pgTestRoleCatalog struct{}
 
 func (*pgTestRoleCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
 	return []domain.CatalogRole{
-		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true, RequiresMFA: true},
-		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true, RequiresMFA: true},
-		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true, RequiresMFA: false},
-		{ID: pgMemberRoleID, Name: "member", IsActive: true, RequiresMFA: false},
+		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true, RequiresMFA: false, IsAssignable: true},
+		{ID: pgMemberRoleID, Name: "member", IsActive: true, RequiresMFA: false, IsAssignable: false},
 	}, nil
 }
 func (*pgTestRoleCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
 	for _, r := range []domain.CatalogRole{
-		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true, RequiresMFA: true},
-		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true, RequiresMFA: true},
-		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true, RequiresMFA: false},
-		{ID: pgMemberRoleID, Name: "member", IsActive: true, RequiresMFA: false},
+		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true, RequiresMFA: true, IsAssignable: true},
+		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true, RequiresMFA: false, IsAssignable: true},
+		{ID: pgMemberRoleID, Name: "member", IsActive: true, RequiresMFA: false, IsAssignable: false},
 	} {
 		if r.ID == roleID {
 			return &r, nil
@@ -270,10 +270,10 @@ func (*pgTestRoleCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*dom
 }
 func (*pgTestRoleCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
 	for _, r := range []domain.CatalogRole{
-		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true},
-		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true},
-		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true},
-		{ID: pgMemberRoleID, Name: "member", IsActive: true},
+		{ID: pgOwnerRoleID, Name: "tenant_owner", IsActive: true, IsAssignable: true},
+		{ID: pgAdminRoleID, Name: "tenant_admin", IsActive: true, IsAssignable: true},
+		{ID: pgTenderRoleID, Name: "tender_admin", IsActive: true, IsAssignable: true},
+		{ID: pgMemberRoleID, Name: "member", IsActive: true, IsAssignable: false},
 	} {
 		if r.Name == name {
 			return &r, nil

@@ -585,10 +585,10 @@ func (f *fakeCatalogRoles) FindRoleByName(_ context.Context, _ uuid.UUID, name s
 
 func (f *fakeCatalogRoles) platformDefaults() []domain.CatalogRole {
 	return []domain.CatalogRole{
-		{ID: e2eOwnerRoleID, Name: domain.RoleTenantOwner, DisplayName: "Owner", IsActive: true},
-		{ID: e2eAdminRoleID, Name: domain.RoleTenantAdmin, DisplayName: "Admin", IsActive: true},
-		{ID: e2eTenderRoleID, Name: domain.RoleTenderAdmin, DisplayName: "Tender Admin", IsActive: true},
-		{ID: e2eMemberRoleID, Name: domain.RoleMember, DisplayName: "Member", IsActive: true},
+		{ID: e2eOwnerRoleID, Name: domain.RoleTenantOwner, DisplayName: "Owner", IsActive: true, IsAssignable: true},
+		{ID: e2eAdminRoleID, Name: domain.RoleTenantAdmin, DisplayName: "Admin", IsActive: true, IsAssignable: true},
+		{ID: e2eTenderRoleID, Name: domain.RoleTenderAdmin, DisplayName: "Tender Admin", IsActive: true, IsAssignable: true},
+		{ID: e2eMemberRoleID, Name: domain.RoleMember, DisplayName: "Member", IsActive: true, IsAssignable: false},
 	}
 }
 

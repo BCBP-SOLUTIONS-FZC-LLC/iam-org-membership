@@ -23,6 +23,7 @@ type GroupTenantRoleMapping struct {
 	KeycloakGroupName string
 	RoleID            uuid.UUID // Catalog role UUID (ADR-0009)
 	RoleName          string    // resolved name; "" when not yet resolved
+	RoleDisplayName   string    // display name from Catalog; "" when not yet resolved
 }
 
 // GroupDeptMapping is a Keycloak group → department activation mapping.

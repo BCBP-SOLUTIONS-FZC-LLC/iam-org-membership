@@ -226,7 +226,8 @@ func (s *CatalogService) Roles(ctx context.Context, tenantID uuid.UUID) ([]domai
 	for i, r := range portRoles {
 		out[i] = domain.CatalogRole{
 			ID: r.ID, TenantID: r.TenantID, Name: r.Name,
-			DisplayName: r.DisplayName, RequiresMFA: r.RequiresMFA, IsActive: r.IsActive,
+			DisplayName: r.DisplayName, RequiresMFA: r.RequiresMFA,
+			IsActive: r.IsActive, IsAssignable: r.IsAssignable,
 		}
 	}
 	s.setCachedRoles(ctx, tenantID, out)

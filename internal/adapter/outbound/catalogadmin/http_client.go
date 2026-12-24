@@ -89,18 +89,25 @@ type catalogDepartmentsResponse struct {
 }
 
 // catalogPlansResponse mirrors catalog-admin-config's
-// InternalPlansResponse DTO (CAT-I2).
+// InternalPlansResponse DTO (CAT-I2). All 14 published fields are decoded
+// so callers can access them without a re-fetch; Core only acts on a subset.
 type catalogPlansResponse struct {
 	Plans []struct {
-		Code                  string         `json:"code"`
-		DisplayName           string         `json:"display_name"`
-		WorkflowTemplateLimit *int           `json:"workflow_template_limit"`
-		TenderLimit           *int           `json:"tender_limit"`
-		TrialDurationDays     int            `json:"trial_duration_days"`
-		SSOEnabled            bool           `json:"sso_enabled"`
-		CustomBranding        string         `json:"custom_branding"`
-		FeatureSet            map[string]any `json:"feature_set"`
-		RecordVersion         int64          `json:"record_version"`
+		Code                    string         `json:"code"`
+		DisplayName             string         `json:"display_name"`
+		WorkflowTemplateLimit   *int           `json:"workflow_template_limit"`
+		TenderLimit             *int           `json:"tender_limit"`
+		TrialDurationDays       int            `json:"trial_duration_days"`
+		SSOEnabled              bool           `json:"sso_enabled"`
+		CustomBranding          string         `json:"custom_branding"`
+		FeatureSet              map[string]any `json:"feature_set"`
+		RecordVersion           int64          `json:"record_version"`
+		LLMTokenQuotaMonthly    int64          `json:"llm_token_quota_monthly"`
+		APIRequestBudgetMonthly int64          `json:"api_request_budget_monthly"`
+		APIRateLimitRPS         int            `json:"api_rate_limit_rps"`
+		AuditQueryWindowDays    int            `json:"audit_query_window_days"`
+		ModelTier               string         `json:"model_tier"`
+		TrialProfiles           []string       `json:"trial_profiles"`
 	} `json:"plans"`
 	RecordVersions map[string]int64 `json:"record_versions"`
 }
@@ -186,7 +193,13 @@ func (c *HTTPClient) Plans(ctx context.Context) ([]port.CatalogPlan, error) {
 			WorkflowTemplateLimit: p.WorkflowTemplateLimit, TenderLimit: p.TenderLimit,
 			TrialDurationDays: p.TrialDurationDays, SSOEnabled: p.SSOEnabled,
 			CustomBranding: p.CustomBranding, FeatureSet: p.FeatureSet,
-			RecordVersion: p.RecordVersion,
+			RecordVersion:           p.RecordVersion,
+			LLMTokenQuotaMonthly:    p.LLMTokenQuotaMonthly,
+			APIRequestBudgetMonthly: p.APIRequestBudgetMonthly,
+			APIRateLimitRPS:         p.APIRateLimitRPS,
+			AuditQueryWindowDays:    p.AuditQueryWindowDays,
+			ModelTier:               p.ModelTier,
+			TrialProfiles:           p.TrialProfiles,
 		}
 	}
 	return plans, nil
@@ -195,12 +208,13 @@ func (c *HTTPClient) Plans(ctx context.Context) ([]port.CatalogPlan, error) {
 // catalogRolesResponse mirrors catalog-admin-config's InternalRolesResponse DTO (CAT-I3).
 type catalogRolesResponse struct {
 	Roles []struct {
-		ID          string  `json:"id"`
-		TenantID    *string `json:"tenant_id,omitempty"`
-		Name        string  `json:"name"`
-		DisplayName string  `json:"display_name"`
-		RequiresMFA bool    `json:"requires_mfa"`
-		IsActive    bool    `json:"is_active"`
+		ID           string  `json:"id"`
+		TenantID     *string `json:"tenant_id,omitempty"`
+		Name         string  `json:"name"`
+		DisplayName  string  `json:"display_name"`
+		RequiresMFA  bool    `json:"requires_mfa"`
+		IsActive     bool    `json:"is_active"`
+		IsAssignable bool    `json:"is_assignable"`
 	} `json:"roles"`
 }
 
@@ -246,7 +260,8 @@ func (c *HTTPClient) Roles(ctx context.Context, tenantID uuid.UUID) ([]port.Cata
 		}
 		roles[i] = port.CatalogRole{
 			ID: roleID, TenantID: tid, Name: r.Name,
-			DisplayName: r.DisplayName, RequiresMFA: r.RequiresMFA, IsActive: r.IsActive,
+			DisplayName: r.DisplayName, RequiresMFA: r.RequiresMFA,
+			IsActive: r.IsActive, IsAssignable: r.IsAssignable,
 		}
 	}
 	return roles, nil

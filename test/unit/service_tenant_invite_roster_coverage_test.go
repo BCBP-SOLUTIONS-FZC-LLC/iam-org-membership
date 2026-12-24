@@ -340,13 +340,13 @@ func (c *svcgap2TenderRoleCatalog) Roles(_ context.Context, _ uuid.UUID) ([]doma
 }
 func (c *svcgap2TenderRoleCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
 	if roleID == uuid.Nil {
-		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false}, nil
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false, IsAssignable: true}, nil
 	}
 	return nil, nil
 }
 func (c *svcgap2TenderRoleCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
 	if name == domain.RoleTenderAdmin {
-		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false}, nil
+		return &domain.CatalogRole{ID: uuid.Nil, Name: domain.RoleTenderAdmin, IsActive: true, RequiresMFA: false, IsAssignable: true}, nil
 	}
 	return nil, nil
 }

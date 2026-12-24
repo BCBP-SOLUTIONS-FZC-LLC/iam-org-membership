@@ -37,7 +37,7 @@ func (*unitOwnerCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.Catalog
 
 func (*unitOwnerCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
 	if roleID == testOwnerRoleID {
-		r := domain.CatalogRole{ID: testOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true}
+		r := domain.CatalogRole{ID: testOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, IsAssignable: true}
 		return &r, nil
 	}
 	return nil, nil
@@ -45,7 +45,7 @@ func (*unitOwnerCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*doma
 
 func (*unitOwnerCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
 	if name == domain.RoleTenantOwner {
-		r := domain.CatalogRole{ID: testOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true}
+		r := domain.CatalogRole{ID: testOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, IsAssignable: true}
 		return &r, nil
 	}
 	return nil, nil

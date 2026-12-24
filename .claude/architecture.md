@@ -140,10 +140,10 @@ iam-org-membership/
 
 ```go
 require (
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2     v2.9.0
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2        v2.4.0
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2      v2.2.0
-    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit            v0.1.2
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2     v2.13.1
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2        v2.7.0
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2      v2.2.1
+    github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit            v0.1.4
 )
 ```
 

@@ -84,25 +84,25 @@ type c1FakeCatalog struct{}
 
 func (c *c1FakeCatalog) Roles(_ context.Context, _ uuid.UUID) ([]domain.CatalogRole, error) {
 	return []domain.CatalogRole{
-		{ID: c1TenantAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true},
-		{ID: c1TenderAdminRoleID, Name: domain.RoleTenderAdmin, IsActive: true},
+		{ID: c1TenantAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, IsAssignable: true},
+		{ID: c1TenderAdminRoleID, Name: domain.RoleTenderAdmin, IsActive: true, IsAssignable: true},
 	}, nil
 }
 func (c *c1FakeCatalog) RoleByID(_ context.Context, _, roleID uuid.UUID) (*domain.CatalogRole, error) {
 	switch roleID {
 	case c1TenantAdminRoleID:
-		return &domain.CatalogRole{ID: c1TenantAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true}, nil
+		return &domain.CatalogRole{ID: c1TenantAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, IsAssignable: true}, nil
 	case c1TenderAdminRoleID:
-		return &domain.CatalogRole{ID: c1TenderAdminRoleID, Name: domain.RoleTenderAdmin, IsActive: true}, nil
+		return &domain.CatalogRole{ID: c1TenderAdminRoleID, Name: domain.RoleTenderAdmin, IsActive: true, IsAssignable: true}, nil
 	}
 	return nil, nil
 }
 func (c *c1FakeCatalog) FindRoleByName(_ context.Context, _ uuid.UUID, name string) (*domain.CatalogRole, error) {
 	switch name {
 	case domain.RoleTenantAdmin:
-		return &domain.CatalogRole{ID: c1TenantAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true}, nil
+		return &domain.CatalogRole{ID: c1TenantAdminRoleID, Name: domain.RoleTenantAdmin, IsActive: true, IsAssignable: true}, nil
 	case domain.RoleTenderAdmin:
-		return &domain.CatalogRole{ID: c1TenderAdminRoleID, Name: domain.RoleTenderAdmin, IsActive: true}, nil
+		return &domain.CatalogRole{ID: c1TenderAdminRoleID, Name: domain.RoleTenderAdmin, IsActive: true, IsAssignable: true}, nil
 	}
 	return nil, nil
 }

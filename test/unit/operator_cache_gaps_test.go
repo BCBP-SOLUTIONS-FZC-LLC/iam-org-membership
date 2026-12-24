@@ -393,8 +393,8 @@ func TestOperatorService_ActiveRoleCodes_CatalogResolvesNames(t *testing.T) {
 	userID := uuid.New()
 
 	catalog := &ocFullCatalog{roles: []domain.CatalogRole{
-		{ID: ocOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true},
-		{ID: ocTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true},
+		{ID: ocOwnerRoleID, Name: domain.RoleTenantOwner, IsActive: true, IsAssignable: true},
+		{ID: ocTenderRoleID, Name: domain.RoleTenderAdmin, IsActive: true, IsAssignable: true},
 	}}
 	roles := &ocTenantRoleRepo{
 		listByUserFn: func(_ context.Context, _, _ uuid.UUID) ([]domain.TenantRole, error) {
