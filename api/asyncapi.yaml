@@ -461,12 +461,17 @@ servers:
       Queue: membership-tender-q  |  DLQ: membership-tender-q-dlq  (maxReceiveCount=5)
       Owned and managed by: Tender Service (tender-app namespace)
       SNS subscription filter: EventType IN [MembershipRevoked,
-        DepartmentMembershipGranted, DepartmentMembershipRevoked,
-        TenantMembershipsPurged]
-        (Tender revokes ACL entries when a user loses membership or department
-         access; purges all tender ACL state on full tenant offboarding.
-         DepartmentMembership{Granted,Revoked} drive role changes inside tender
-         workflows so assignees remain valid after re-org.)
+        TenantStateChanged, TenantMembershipsPurged]
+        (MembershipRevoked: clears deliverable owners when a member is removed.
+         TenantStateChanged: Tender departure state machine advances on tenant
+         cancellation/reactivation — required for the destruction window
+         lifecycle (Tender LLD §6.2.1.32). TenantMembershipsPurged: triggers
+         full tenant data purge on offboarding.
+         NOTE: DepartmentMembership{Granted,Revoked} were previously listed
+         here but Tender has no consumer handler for them (intentionally, per
+         Tender LLD §6.2.1.32). Removed to prevent log noise and DLQ
+         accumulation. Tender team must update their SQS filter policy to
+         match — see handoff doc.)
     security:
       - $ref: '#/components/securitySchemes/iamRole'
 
@@ -697,7 +702,7 @@ channels:
       Workflow          membership-workflow-q         membership-workflow-q-dlq         TenderAssigneeOverridden, DepartmentMembership*, TenantStateChanged, MembershipRevoked, TenantMembershipsPurged
       Entitlements      membership-entitlements-q     membership-entitlements-q-dlq     TenantMembershipsPurged  (CD-25)
       Usage & Metering  membership-usage-q            membership-usage-q-dlq            TenantMembershipsPurged  (CD-25)
-      Tender Service    membership-tender-q           membership-tender-q-dlq           MembershipRevoked, DepartmentMembership{Granted,Revoked}, TenantMembershipsPurged  (Gap 6)
+      Tender Service    membership-tender-q           membership-tender-q-dlq           MembershipRevoked, TenantStateChanged, TenantMembershipsPurged  (Gap 6; DepartmentMembership{Granted,Revoked} removed — no Tender handler, see handoff doc)
 
       All queues: maxReceiveCount=5, standard (non-FIFO).
 
