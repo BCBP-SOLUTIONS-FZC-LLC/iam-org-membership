@@ -426,12 +426,14 @@ func (h *InternalHandler) DeleteMember(c *gin.Context) {
 // active membership in that tenant. See MembershipProjection for shape.
 //
 // @Summary      I-8 — HOT PATH: full membership projection (AuthZ Enrichment)
-// @Description  SLO 15 ms cache-hit / 30 ms miss (§21). Derived `member` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter. Accepts iam-system (AuthZ Enrichment) and llm-system (llm-workers principal re-read, LLD rev 2.69).
+// @Description  SLO 15 ms cache-hit / 30 ms miss (§21). Derived `member` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter. Accepts iam-system (AuthZ Enrichment), llm-system (llm-workers principal re-read, LLD rev 2.69), notification-system and token-issuer-system. With Cache-Control: no-cache the answer is read from the database, with no cache, and carries X-Read-Consistency: fresh (LLD rev 2.79).
 // @Tags         internal
 // @Produce      json
 // @Param        id         path      string   true  "User UUID"    format(uuid)
 // @Param        tenant_id  query     string   true  "Tenant UUID"  format(uuid)
+// @Param        Cache-Control  header  string  false  "no-cache reads the database, bypassing every cache; the answer then carries X-Read-Consistency: fresh"
 // @Success      200        {object}  map[string]interface{}
+// @Header       200        {string}  X-Read-Consistency  "fresh — sent only when the request asked with Cache-Control: no-cache"
 // @Failure      400        {object}  ProblemResponse
 // @Failure      403        {object}  ProblemResponse
 // @Failure      404        {object}  ProblemResponse  "no active membership"
@@ -455,7 +457,14 @@ func (h *InternalHandler) GetMemberships(c *gin.Context) {
 	// group; ?tenant_id= is the tenant, bound as the RLS tenant so a
 	// mismatched x-tenant-id cannot turn a real membership into a 404.
 	ctx := requestctx.WithTenant(c.Request.Context(), tenantID)
-	proj, err := h.authz.GetMembership(ctx, tenantID, userID)
+	read, fresh := h.authz.GetMembership, wantsFreshRead(c)
+	if fresh {
+		read = h.authz.GetMembershipFresh
+	}
+	proj, err := read(ctx, tenantID, userID)
+	if fresh && (err == nil || errors.Is(err, domain.ErrMemberNotFound)) {
+		markFreshRead(c)
+	}
 	if err != nil {
 		HandleError(c, err)
 		return
@@ -729,11 +738,13 @@ func (h *InternalHandler) CheckAssigneeEligibility(c *gin.Context) {
 // commercialSystemAllowedRoutes in middleware.go.
 //
 // @Summary      I-17 — Tenant plan context (Entitlements Service)
-// @Description  Returns {tenant_id, slug, display_name, logo_key (S3 key of the tenant logo, null when none; kept across a plan downgrade), branding_enabled (effective custom_branding is not none — hide logo_key when false), plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system and commercial-system (CD-19).
+// @Description  Returns {tenant_id, slug, display_name, logo_key (S3 key of the tenant logo, null when none; kept across a plan downgrade), branding_enabled (effective custom_branding is not none — hide logo_key when false), plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system, commercial-system (CD-19), notification-system, ingestion-system and token-issuer-system. With Cache-Control: no-cache the answer is read from the database, with no cache, and carries X-Read-Consistency: fresh (LLD rev 2.79).
 // @Tags         internal
 // @Produce      json
 // @Param        id   path      string  true  "Tenant UUID"  format(uuid)
+// @Param        Cache-Control  header  string  false  "no-cache reads the database, bypassing every cache; the answer then carries X-Read-Consistency: fresh"
 // @Success      200  {object}  map[string]interface{}
+// @Header       200  {string}  X-Read-Consistency  "fresh — sent only when the request asked with Cache-Control: no-cache"
 // @Failure      403  {object}  ProblemResponse
 // @Failure      404  {object}  ProblemResponse
 // @Security     UserID
@@ -746,7 +757,14 @@ func (h *InternalHandler) GetPlanContext(c *gin.Context) {
 		HandleError(c, err)
 		return
 	}
-	t, err := h.tenants.Get(c.Request.Context(), tenantID)
+	read, branding, fresh := h.tenants.Get, h.tenants.EffectiveBranding, wantsFreshRead(c)
+	if fresh {
+		read, branding = h.tenants.GetFresh, h.tenants.EffectiveBrandingFresh
+	}
+	t, err := read(c.Request.Context(), tenantID)
+	if fresh && (err == nil || errors.Is(err, domain.ErrTenantNotFound)) {
+		markFreshRead(c)
+	}
 	if err != nil {
 		HandleError(c, err)
 		return
@@ -754,7 +772,7 @@ func (h *InternalHandler) GetPlanContext(c *gin.Context) {
 	// branding_enabled is the effective custom_branding entitlement. A plan
 	// downgrade keeps logo_key; readers (Notification) must not show it when
 	// this is false. A Catalog failure reads as false (the logo is hidden).
-	level, _ := h.tenants.EffectiveBranding(c.Request.Context(), t)
+	level, _ := branding(c.Request.Context(), t)
 	resp := gin.H{
 		"tenant_id":    t.ID,
 		"slug":         t.Slug,

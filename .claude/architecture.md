@@ -11,6 +11,7 @@ iam-org-membership/
 │   │   ├── main.go                     # HTTP composition root, pool + middleware wiring, 3 SQS consumers, outbox runner, graceful shutdown; runMigrationsAtStartup() (RUN_MIGRATIONS)
 │   │   ├── wiring.go                   # buildTopicPublisher / buildTopicCodec (one SNS publisher + Glue codec per topic)
 │   │   ├── exporters.go                # runBusinessExporters — the 5 metric-exporter goroutines over pgadapter.GaugeRepository
+│   │   ├── operator_wiring.go          # operator-console read wiring
 │   │   ├── auditadmin.go               # `audit-admin` operator tool (parked/waiting pending_audit_entries rows; sysPool DSN; dispatched first in main)
 │   │   ├── consumer_heartbeat.go       # per-queue ConsumerHeartbeat health check
 │   │   ├── identity.go                 # APP_ENV/ENVIRONMENT resolution
@@ -20,7 +21,7 @@ iam-org-membership/
 │   └── reconciler/
 │       ├── main.go                     # CronJob dispatcher, --job=<name> (or RECONCILER_JOB); RECONCILER_TIMEOUT (5m), RECONCILER_STATEMENT_TIMEOUT (2m) on both pools; Pushgateway push
 │       ├── identity.go
-│       └── jobs/                       # invitation-expiry, invitation-kc-cleanup, realm-config-sync, trial-cleanup, outbox-prune, processed-events-prune, parked-events-replay, trial-ledger-prune (8 jobs) + context.go (jobs.Context)
+│       └── jobs/                       # invitation-expiry, invitation-kc-cleanup, realm-config-sync, trial-cleanup, outbox-prune, processed-events-prune, parked-events-replay, trial-ledger-prune (8 CronJobs), dept-seed-backfill (one-time) + context.go (jobs.Context)
 ├── internal/
 │   ├── core/
 │   │   ├── domain/                     # entities, value objects, DomainError; NO external deps
@@ -33,6 +34,7 @@ iam-org-membership/
 │   │   │   ├── invitation.go           # PendingInvitation, InvitationDeptMapping, SeatUsage
 │   │   │   ├── event.go                # DomainEvent envelope, TopicForEvent
 │   │   │   ├── event_payloads.go       # per-event payload structs
+│   │   │   ├── tenant_branding.go / tenant_roster.go / operator_tenant_list.go / eligibility.go / principals.go
 │   │   │   └── errors.go               # ErrNotFound, ErrConflict, ErrWorkflowResolutionRequired, ErrSeatLimitReached, ErrInvitationAlreadyExists, ErrInvalidReplacement, ErrDBUnavailable
 │   │   │                               # NO delegation.go, NO acl.go — moved to Delegation Service / Tender ACL Service
 │   │   ├── port/                       # interfaces required by the core
@@ -50,10 +52,12 @@ iam-org-membership/
 │   │   │   ├── event_publisher.go
 │   │   │   ├── audit_recorder.go       # AuditRecorder (Record/RecordBatch), AuditEntry, entry types, iam_system actor …00a1; carried on the tx ctx like EventPublisher
 │   │   │   ├── logger.go
+│   │   │   ├── tenant_logo_store.go / tenant_roster.go / operator_tenant_reader.go / parked_tenant_events.go / trial_signup_ledger_repository.go / trace.go
 │   │   │   └── tx_runner.go            # TxRunner + WithTx/TxFromContext (context-carried tx)
 │   │   │                               # NO delegation_repository.go, NO acl_repository.go, NO user_profile_client.go, NO standalone workflow_client.go/realm_provisioner_client.go (folded into outbound_clients.go)
 │   │   └── service/                    # use cases
 │   │       ├── tenant_service.go
+│   │       ├── admin_role_guard.go / branding_service.go / session_context_service.go / tenant_owner_contact_service.go / tenant_roster_service.go
 │   │       ├── department_service.go
 │   │       ├── membership_service.go   # RemoveUser — delegate-impact pre-check + resolution (§8.8); AcceptInvitation (I-3 branch); tenant_roles cascade (TR-9)
 │   │       ├── dept_membership_service.go # dept-level assign/remove gating (demotion gate runs before RunInTx); calls DelegationCheckClient for dept-scoped precision; on outage Remove degrades to tenant-wide, a demotion proceeds ungated
@@ -80,8 +84,10 @@ iam-org-membership/
 │       │   │   ├── role_label_handler.go
 │       │   │   ├── invitation_handler.go # invite lifecycle (P-6/P-30/P-31)
 │       │   │   ├── operator_handler.go
+│       │   │   ├── branding_handler.go / me_handler.go / tenant_roster_handler.go
+│       │   │   ├── path_tenant.go / read_consistency.go / apierrors/
 │       │   │   ├── operator_query_handler.go # O-8/O-9/O-10; pagination.go = shared limit/cursor parsing (P-4, O-8, O-10)
-│       │   │   ├── internal_handler.go # I-1..I-16, incl. I-15 GET .../members/:user_id/exists (grant-time check for Delegation/Tender-ACL services) and I-16 GET /subscription-lapses (RP-C3 bulk read)
+│       │   │   ├── internal_handler.go # I-1..I-23 (not I-6/7/12), CR-4, role members, incl. I-15 GET .../members/:user_id/exists (grant-time check for Delegation/Tender-ACL services) and I-16 GET /subscription-lapses (RP-C3 bulk read)
 │       │   │   ├── public_handler.go   # PUB-1 GET /api/v1/public/tenants/resolve — the one unauthenticated route; registered by registerPublicRoutes on the engine, outside the protected group (PUBRES-1)
 │       │   │   ├── middleware.go       # GUCBridgeMiddleware, NormalizeAuthErrors, RequireActiveTenant/Membership, RequireOperatorRole/SystemRole, HandleError (DomainError/pg error → status + code)
 │       │   │   ├── errors.go           # ErrorResponse construction
@@ -91,6 +97,7 @@ iam-org-membership/
 │       │   ├── consumer/
 │       │   │   ├── membership_event_consumer.go # SQS handler: iam.tenant.events, billing.events (EVT-14 recency, EVT-15 clamp, EVT-16 relay)
 │       │   │   ├── dedup.go            # processOnce/ackUnknown over port.Inbox (platform-events inbox.Store) — shared IDEMP-1..4 helpers, used by both consumers
+│       │   │   ├── known_sources.go
 │       │   │   └── catalog_consumer.go # SQS handler: catalog-orgm-q ← DepartmentCatalogChanged (clears om:departments) / PlanCatalogChanged (clears om:plans, bumps om:plans:gen:{plan} — CACHE-11, LLD rev 2.39; never writes feature_flags); unknown types through dedup.go's ackUnknown
 │       │   └── sqspipeline/            # the inbound pipeline every queue runs (moved out of cmd/server; the old cmd/server/dlq.go, dlq_adapter.go, inbound_schema.go are gone) — importable so test/integration runs it against floci
 │       │       ├── consumer.go         # EnvForQueue (defaults: SQS_MAX_RECEIVE_COUNT 4, SQS_DRAIN_TIMEOUT 15s, SQS_HANDLER_TIMEOUT 20s, SQS_QUEUE_DEPTH_INTERVAL 60s), NewConsumer (events.GlueDecodeCodec + events.WithDLQForwarding), consumer span
@@ -98,7 +105,7 @@ iam-org-membership/
 │       │       └── inbound_schema.go   # Validator/ValidatorFunc, validateConsumed, Handler (DLQ router → consumer span → validateConsumed → Handle)
 │       └── outbound/
 │           ├── postgres/               # repository impls + db.go (pools, wrapConnErr), migrate.go (MigrateSchema/RunMigrations), idempotency_repository.go (InboxRepository), gauge_repository.go, reconciler_store.go, authz_repository.go; tenant_repository.go's ResolveByIdentifier is PUB-1's single UNION ALL lookup
-│           │   └── migrations/         # 000000_initial_schema (consolidated before first deployment — 000001–000010 squashed in), 000011_plan_last_event_at (EVT-14 plan watermark, LLD rev 2.62), 000012_trial_plan (trial plan restored by a revert, LLD rev 2.65)
+│           │   └── migrations/         # 000000_initial_schema (consolidated before first deployment — 000001–000010 squashed in), 000011_plan_last_event_at (EVT-14 plan watermark, LLD rev 2.62), 000012_trial_plan (trial plan restored by a revert, LLD rev 2.65), 000013_tenant_logo_key, 000014_automation_principal_id, 000015_tenant_roles_role_id
 │           ├── valkey/                 # cache impl (go-redis/v9)
 │           ├── s3/                     # port.TenantLogoStore over S3 (rev 2.73): presigned logo PUT (type + length signed), HEAD at confirm, delete of a replaced logo; env BRANDING_S3_BUCKET
 │           ├── auditrecorder/          # port.AuditRecorder over platform-audit's auditoutbox.Enqueuer (pending_audit_entries on the caller's tx); LoadConfig (AUDIT_*). Replaces the deleted auditlog/ HTTP client
@@ -108,7 +115,7 @@ iam-org-membership/
 │           ├── httpx/                  # httpx.NewClient(timeout) — shared otelhttp-instrumented http.Client, forwards x-request-id
 │           ├── workflow/               # HTTP client for Workflow Service — retained, unrelated to the delegation extraction
 │           ├── realmprovisioner/       # HTTP client for Realm Provisioner
-│           ├── catalogadmin/           # (ADR-0007) HTTP client for Catalog / Admin Config Service (departments, plans — read-only)
+│           ├── catalogadmin/           # (ADR-0007) HTTP client for Catalog / Admin Config Service (departments, plans, roles — read-only)
 │           ├── groupmappingclient/     # (ADR-0007) HTTP client for Group Mapping / JIT Config Service
 │           ├── delegationcheck/        # (ADR-0008) HTTP client for Delegation Service's dept-delegate lookup
 │           └── tokenservice/           # (AUTH-9/IB-3) HTTP client for Token Service's TS-5 service-account lookup
@@ -120,17 +127,17 @@ iam-org-membership/
 │                                       # openapi.yaml DELETED — REST contract is now docs/swagger/* (generated via `make swag` from handler annotations), not hand-authored
 ├── docs/
 │   ├── swagger/                        # generated by `make swag` — swagger.yaml/swagger.json/docs.go
-│   ├── lld/                            # iam-lld-org-membership-service.md (LLD v2.75)
+│   ├── lld/                            # iam-lld-org-membership-service.md (LLD v2.79)
 │   ├── errors.md                       # RFC 9457 error code catalogue — all wire codes, HTTP status, type URI
 │   ├── observability/                  # README.md, metric-registry.md (generated, `make metrics-inventory`), migration.md, runbooks.md
 │   ├── architecture/                   # README + mermaid diagrams
 │   └── runbook-*.md                    # i8-latency, outbox-dead-letter, rls-cross-tenant, schema-registry
 │                                       # docs/schema-changelog.md and docs/schema-archive/ are written by schema-registry.yml / schema-prune.yml on main — not present yet
 ├── deploy/
-│   ├── helm/                           # Helm chart: deployment, migrate-job (pre-install/pre-upgrade hook), cronjobs (7), hpa, pdb, networkpolicy, prometheusrule, secret, servicemonitor, …
-│   ├── monitoring/                     # app-alerts.yml, slo-rules.yml, schema-registry-alerts.yml, prometheus-adapter-rule.yaml, dashboards/ (business-health, data-integrity, i8-latency)
+│   ├── helm/                           # Helm chart: deployment, migrate-job (pre-install/pre-upgrade hook), cronjobs (8), hpa, pdb, networkpolicy, prometheusrule, secret, servicemonitor, …
+│   ├── monitoring/                     # app-alerts.yml, slo-rules.yml, schema-registry-alerts.yml, prometheus-adapter-rule.yaml, dashboards/ (business-health, data-integrity, i8-latency, platform-audit), platform-audit-rules.yml
 │   └── iam/                            # IAM policy (policy.json, policy.tf.example)
-├── test/{unit,postgres,integration,e2e,dbseed}/   # dbseed/pool.go = shared pgcommon pool for tests; integration/pipeline_dlq_test.go runs sqspipeline against floci
+├── test/{unit,postgres,integration,e2e,helm,dbseed}/   # dbseed/pool.go = shared pgcommon pool for tests; integration/pipeline_dlq_test.go runs sqspipeline against floci
 ├── Dockerfile  docker-compose.yml  Makefile  go.mod  .golangci.yml  .go-arch-lint.yml
 ```
 
@@ -147,7 +154,7 @@ require (
 )
 ```
 
-**`platform-audit` (outbox mode, iam-adopters guide §5.3):** AL-5 Audit Log entries are enqueued by `auditoutbox.Enqueuer` into the library-owned `pending_audit_entries` on the business transaction (`port.AuditRecorder`, injected by `postgres.TxRunner.WithAuditRecorder`) and delivered at-least-once by `auditoutbox.Runner` on the sysPool in `cmd/server`. `postgres.MigrateSchema` runs `auditoutbox.ApplySchema` after `outbox.ApplySchema`; `000008_audit_outbox` adds the table's RLS and grants. `audit.InitMetrics` registers `platform_audit_*`.
+**`platform-audit` (outbox mode, iam-adopters guide §5.3):** AL-5 Audit Log entries are enqueued by `auditoutbox.Enqueuer` into the library-owned `pending_audit_entries` on the business transaction (`port.AuditRecorder`, injected by `postgres.TxRunner.WithAuditRecorder`) and delivered at-least-once by `auditoutbox.Runner` on the sysPool in `cmd/server`. `postgres.MigrateSchema` runs `auditoutbox.ApplySchema` after `outbox.ApplySchema`; `000000_initial_schema` adds the table's RLS and grants. `audit.InitMetrics` registers `platform_audit_*`.
 
 **Not a Go module:** `platform-schemagov` is a Python 3.12 CLI (`schema-gov`) at v0.4.0, installed from source in CI (`pip install git+…/platform-schemagov.git@v0.4.0`, authorized by the org `GO_PRIVATE_TOKEN` secret) because the GHCR package's Actions-access allow-list doesn't include this repo and `docker pull` returns `denied`; the `ghcr.io/bcbp-solutions-fzc-llc/platform-schemagov:0.4` image is used only by local `make` targets — zero Go-code presence.
 
@@ -155,7 +162,7 @@ require (
 
 ### `platform-gincommon` integration
 
-`router.go` (`NewRouter`) chains, in order: a 1 MB body cap → `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`; the timeout comes from `Config.RequestTimeout`, 30s default, and runs innermost so a deadline 503 is the status that gets logged and counted) → `NormalizeAuthErrors()` (G-13: buffers only a 400 or 401 and adds a `code` to gincommon's bare body — `invalid_request_context` on ContextMiddleware's 400, `missing_identity_headers` or `ambiguous_identity_headers` on RequireAuth's 401; a body that already has a `code` and every other status pass straight through). On a request-deadline error `HandleError` aborts without writing, so the library's timeout middleware writes its 503 and counts `platform_http_request_timeouts_total`; a client disconnect is recorded as 499 — then, per `/api/v1` sub-group, `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → this repo's own `GUCBridgeMiddleware` → `RequireJSONContentType`, followed by route-specific gates (`RequireActiveTenant`/`RequireActiveMembership` on public `/tenants/*`, `RequireOperatorRole` on `/operator/*`, `RequireInternalCaller` on `/internal/*` (iam-system all; commercial-system I-11/I-17/I-18; llm-system I-8; notification-system I-21/I-17/I-9/I-8)). `ServiceName` comes from `APP_NAME` (default `iam-org-membership`) — the single source of the service name for logs, traces, metrics and the SQS consumer name; `OTEL_SERVICE_NAME` is not read. `/metrics` is served on `METRICS_PORT` by `gincommon.MetricsHandler()`. **No gRPC server** — Gin HTTP only. Each of the six outbound clients (Workflow, Realm Provisioner, Catalog Admin, Group Mapping, Delegation Check, Token Service — no User Profile client any more, that adapter was deleted as dead code) builds its `http.Client` via `httpx.NewClient(timeout)`, whose `otelhttp`-wrapped transport injects W3C `traceparent` and emits a client span automatically — not a hand-rolled `propagateTraceparent` helper, and not `gincommon.PropagateHeaders` either (that's the inbound-focused helper; this is the outbound leg). (A prior revision of this doc described a manual per-package `propagateTraceparent` helper as the current mechanism and `httpx` as unadopted scaffolding — verified stale via direct grep, corrected here.)
+`router.go` (`NewRouter`) chains, in order: a 1 MB body cap → `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`; the timeout comes from `Config.RequestTimeout`, 30s default, and runs innermost so a deadline 503 is the status that gets logged and counted) → `NormalizeAuthErrors()` (G-13: buffers only a 400 or 401 and adds a `code` to gincommon's bare body — `invalid_request_context` on ContextMiddleware's 400, `missing_identity_headers` or `ambiguous_identity_headers` on RequireAuth's 401; a body that already has a `code` and every other status pass straight through). On a request-deadline error `HandleError` aborts without writing, so the library's timeout middleware writes its 503 and counts `platform_http_request_timeouts_total`; a client disconnect is recorded as 499 — then, per `/api/v1` sub-group, `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → this repo's own `GUCBridgeMiddleware` → `RequireJSONContentType`, followed by route-specific gates (`RequireActiveTenant`/`RequireActiveMembership` on public `/tenants/*`, `RequireOperatorRole` on `/operator/*`, `RequireInternalCaller` on `/internal/*` (iam-system all; commercial-system I-11/I-17/I-18; llm-system I-8; notification-system I-21/I-17/I-9/I-8; ingestion-system I-17; token-issuer-system I-17/I-8)). `ServiceName` comes from `APP_NAME` (default `iam-org-membership`) — the single source of the service name for logs, traces, metrics and the SQS consumer name; `OTEL_SERVICE_NAME` is not read. `/metrics` is served on `METRICS_PORT` by `gincommon.MetricsHandler()`. **No gRPC server** — Gin HTTP only. Each of the six outbound clients (Workflow, Realm Provisioner, Catalog Admin, Group Mapping, Delegation Check, Token Service — no User Profile client any more, that adapter was deleted as dead code) builds its `http.Client` via `httpx.NewClient(timeout)`, whose `otelhttp`-wrapped transport injects W3C `traceparent` and emits a client span automatically — not a hand-rolled `propagateTraceparent` helper, and not `gincommon.PropagateHeaders` either (that's the inbound-focused helper; this is the outbound leg). (A prior revision of this doc described a manual per-package `propagateTraceparent` helper as the current mechanism and `httpx` as unadopted scaffolding — verified stale via direct grep, corrected here.)
 
 ### `platform-pgcommon` integration
 
@@ -170,9 +177,9 @@ require (
 
 ### `platform-events` integration — RoutingPublisher
 
-Unlike `iam-user-profile` (single-topic producer), O&M wires its own local **`eventbus.RoutingPublisher`** (HLD §9.2) — not a `platform-events` type; that library only exposes `NewSNSPublisher` for a single topic. It holds two pre-built `events.Publisher` fields (`membership`, `tenant`), not a topic-ARN map, and routes each envelope via **`domain.TopicForEvent(env.Type)`** — keyed on event **type**, not `Envelope.Source`: `TenantCreated`/`TrialStarted` → `tenant`, everything else → `membership`. This is the one meaningful wiring difference from User Profile.
+Unlike `iam-user-profile` (single-topic producer), O&M wires its own local **`eventbus.RoutingPublisher`** (HLD §9.2) — not a `platform-events` type; that library only exposes `NewSNSPublisher` for a single topic. It holds two pre-built `events.Publisher` fields (`membership`, `tenant`), not a topic-ARN map, and routes each envelope via **`domain.TopicForEvent(env.Type)`** — keyed on event **type**, not `Envelope.Source`: `TenantCreated`/`TrialStarted`/`TenantSettingChanged` → `tenant`, everything else → `membership`. This is the one meaningful wiring difference from User Profile.
 
-**Substantive consumer of two topics**, plus a cache-invalidation-only third queue, `catalog-orgm-q` ← Catalog's `DepartmentCatalogChanged`/`PlanCatalogChanged` (`SQS_CATALOG_ORGM_QUEUE_URL`, required in staging/prod since LLD rev 2.39):
+**Substantive consumer of two topics**, plus a cache-invalidation-only third queue, `catalog-orgm-q` ← Catalog's `DepartmentCatalogChanged`/`PlanCatalogChanged`/`RoleCatalogChanged` (`SQS_CATALOG_ORGM_QUEUE_URL`, required in staging/prod since LLD rev 2.39):
 - **`iam.tenant.events`** via `tenant-orgm-q` — Realm Provisioner tenant-lifecycle events (`TenantIdentityProvisioned` — signup provisioning backstop, `TenantRealmReady`, `TenantConverted`, `DirectPaidSignup`, `TrialExpired`, `TrialReactivated`, `TenantSuspended`, `TenantOffboarded`, `TenantReactivated{source=operator}` — new, resolves F1 of the RP↔O&M alignment review, RP-10 reversing RP-14). O&M **never self-consumes** its own `TenantCreated`/`TrialStarted` (HLD §9.1.1 "No self-consumption" — produce/consume sets are disjoint).
 - **`billing.events`** via `billing-orgm-q` — Billing Service events (`TenantPlanChanged`, `TenantPaymentPastDue`, `TenantSubscriptionCancelled`, `TenantReactivated`, `TenantSeatsChanged`).
 

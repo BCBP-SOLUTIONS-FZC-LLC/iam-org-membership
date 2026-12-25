@@ -516,6 +516,8 @@ func registerAPIRoutes(r *gin.Engine, cfg RouterConfig) {
 	// I-21/I-17/I-9/I-8 only — see notificationSystemAllowedRoutes.
 	// ingestion-system (LLM Ingestion Service, LLD rev 2.77) is accepted on
 	// I-17 only — see ingestionSystemAllowedRoutes.
+	// token-issuer-system (platform-token-issuer, LLD rev 2.79) is accepted on
+	// I-17/I-8 only — see tokenIssuerSystemAllowedRoutes.
 	internal := v1.Group("/internal", RequireInternalCaller())
 	internal.POST("/tenants", internalH.ProvisionTenant)             // I-1
 	internal.GET("/users/:id/memberships", internalH.GetMemberships) // I-8 HOT PATH (:id is the user; tenant from ?tenant_id=)

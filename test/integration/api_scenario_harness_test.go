@@ -353,7 +353,8 @@ func newAPITestEnv(t *testing.T) *apiTestEnv {
 		invitationExpiryDays = 7
 	)
 
-	authzSvc := service.NewAuthZService(pgadapter.NewAuthZRepository(appPool), catalogSvc, catalogSvc, nil).WithRoles(catalogSvc)
+	authzSvc := service.NewAuthZService(pgadapter.NewAuthZRepository(appPool), catalogSvc, catalogSvc, nil).WithRoles(catalogSvc).
+		WithFreshCatalog(catalogSvc.Uncached(), catalogSvc.Uncached(), catalogSvc.Uncached())
 	provisioningSvc := service.NewProvisioningService(
 		tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo,
 		deptRoleLabelRepo, tenantDeptRepo, catalogSvc, catalogSvc,

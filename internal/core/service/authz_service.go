@@ -30,6 +30,11 @@ type AuthZService struct {
 	roles port.RoleCatalogReader
 	cache port.Cache
 	log   port.SlogStyleLogger // optional — see WithLogger
+
+	// Uncached catalog readers for GetMembershipFresh — see WithFreshCatalog.
+	freshPlans port.PlanCatalogReader
+	freshDepts port.DepartmentCatalogReader
+	freshRoles port.RoleCatalogReader
 }
 
 func NewAuthZService(repo port.AuthZRepository, plans port.PlanCatalogReader, depts port.DepartmentCatalogReader, cache port.Cache) *AuthZService {
@@ -49,6 +54,36 @@ func (s *AuthZService) WithLogger(log port.Logger) *AuthZService {
 func (s *AuthZService) WithRoles(roles port.RoleCatalogReader) *AuthZService {
 	s.roles = roles
 	return s
+}
+
+// WithFreshCatalog injects catalog readers that use no cache, for
+// GetMembershipFresh (CatalogService.Uncached). Without them a fresh read
+// omits the catalog-derived fields rather than take them from a cache.
+func (s *AuthZService) WithFreshCatalog(plans port.PlanCatalogReader, depts port.DepartmentCatalogReader, roles port.RoleCatalogReader) *AuthZService {
+	s.freshPlans, s.freshDepts, s.freshRoles = plans, depts, roles
+	return s
+}
+
+// freshCatalogBudget bounds the live Catalog calls of one fresh read, so a
+// slow Catalog degrades role names, department codes and plan defaults instead
+// of spending the caller's deadline.
+const freshCatalogBudget = 500 * time.Millisecond
+
+// GetMembershipFresh is I-8 for `Cache-Control: no-cache` (LLD rev 2.79): it
+// reads the database and no cache — not om:memberships, and not the catalog
+// caches behind role names, department codes and plan defaults. It writes no
+// cache either, so cached readers behave as before.
+func (s *AuthZService) GetMembershipFresh(ctx context.Context, tenantID, userID uuid.UUID) (*MembershipProjection, error) {
+	fresh := *s
+	fresh.plans, fresh.depts, fresh.roles, fresh.cache = s.freshPlans, s.freshDepts, s.freshRoles, nil
+	proj, err := fresh.readFromDB(ctx, freshCatalogBudget, tenantID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if proj == nil {
+		return fresh.automationPrincipal(ctx, tenantID, userID)
+	}
+	return proj, nil
 }
 
 // MembershipProjection is the I-8 response envelope (ADR-0009: Roles changed
@@ -129,34 +164,45 @@ func (s *AuthZService) GetMembership(ctx context.Context, tenantID, userID uuid.
 	if cached != nil {
 		return cached, nil
 	}
-	proj, err := s.readFromDB(ctx, tenantID, userID)
+	proj, err := s.readFromDB(ctx, 0, tenantID, userID)
 	if err != nil {
 		return nil, err
 	}
 	if proj == nil {
-		// No membership row — check if caller is the tenant's automation
-		// principal (Option A, §6.2.3.10; AUTH-9: it has no row by design).
-		isAuto, autoErr := s.repo.IsAutomationPrincipal(ctx, tenantID, userID)
-		if autoErr == nil && isAuto {
-			return &MembershipProjection{
-				UserID:                userID,
-				TenantID:              tenantID,
-				IsAutomationPrincipal: true,
-				Roles:                 []domain.TenantRoleView{},
-				Departments:           []domain.DeptMembershipView{},
-				FeatureFlags:          []string{},
-			}, nil
-		}
-		return nil, domain.NewError(domain.ErrMemberNotFound, "no active membership in this tenant")
+		return s.automationPrincipal(ctx, tenantID, userID)
 	}
 	s.setCached(ctx, proj, gens)
 	return proj, nil
 }
 
+// automationPrincipal answers for a user with no membership row: the tenant's
+// automation principal (Option A, §6.2.3.10; AUTH-9: it has no row by
+// design), else 404. A failed lookup is returned as it is: only a completed
+// read may answer "not a member".
+func (s *AuthZService) automationPrincipal(ctx context.Context, tenantID, userID uuid.UUID) (*MembershipProjection, error) {
+	isAuto, autoErr := s.repo.IsAutomationPrincipal(ctx, tenantID, userID)
+	if autoErr != nil {
+		return nil, autoErr
+	}
+	if isAuto {
+		return &MembershipProjection{
+			UserID:                userID,
+			TenantID:              tenantID,
+			IsAutomationPrincipal: true,
+			Roles:                 []domain.TenantRoleView{},
+			Departments:           []domain.DeptMembershipView{},
+			FeatureFlags:          []string{},
+		}, nil
+	}
+	return nil, domain.NewError(domain.ErrMemberNotFound, "no active membership in this tenant")
+}
+
 // readFromDB composes the I-8 projection over port.AuthZRepository's raw
 // join result. Arrays are COALESCE'd to [] so the response body never
-// carries JSON null in the collection positions (I8-4).
-func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUID) (*MembershipProjection, error) {
+// carries JSON null in the collection positions (I8-4). A positive catalogBudget
+// bounds the catalog lookups together, counted from when the row has been read,
+// so a slow database does not spend it.
+func (s *AuthZService) readFromDB(ctx context.Context, catalogBudget time.Duration, tenantID, userID uuid.UUID) (*MembershipProjection, error) {
 	row, err := s.repo.FindMembershipProjection(ctx, tenantID, userID)
 	if err != nil {
 		return nil, err
@@ -165,13 +211,20 @@ func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUI
 		return nil, nil // 404 → caller (GetMembership) sees ErrMemberNotFound
 	}
 
+	catalogCtx := ctx
+	if catalogBudget > 0 {
+		var cancel context.CancelFunc
+		catalogCtx, cancel = context.WithTimeout(ctx, catalogBudget)
+		defer cancel()
+	}
+
 	// TR-7: "member" is derived at read time (never persisted in tenant_roles).
 	// ADR-0009: resolve role UUIDs → TenantRoleView objects from om:roles cache.
 	// The "member" platform default is injected first (LLD §6.2). On Catalog
 	// outage the view carries empty display names — still correct for AuthZ.
 	roleMap := map[uuid.UUID]domain.CatalogRole{}
 	if s.roles != nil {
-		if catalogRoles, rErr := s.roles.Roles(ctx, tenantID); rErr == nil {
+		if catalogRoles, rErr := s.roles.Roles(catalogCtx, tenantID); rErr == nil {
 			for _, cr := range catalogRoles {
 				roleMap[cr.ID] = cr
 			}
@@ -216,7 +269,7 @@ func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUI
 	// same posture as the feature-flags plan lookup below.
 	deptCodes := map[uuid.UUID]string{}
 	if s.depts != nil {
-		if all, dErr := s.depts.Departments(ctx); dErr == nil {
+		if all, dErr := s.depts.Departments(catalogCtx); dErr == nil {
 			for _, d := range all {
 				deptCodes[d.ID] = d.Code
 			}
@@ -236,10 +289,12 @@ func (s *AuthZService) readFromDB(ctx context.Context, tenantID, userID uuid.UUI
 	// no caller relationship with the catalog service (LLD §3), and
 	// must not newly acquire one via an unswallowed error here.
 	effective := map[string]any{}
-	plan, planErr := s.plans.PlanByCode(ctx, row.TenantPlan)
-	if planErr == nil && plan != nil {
-		for k, v := range plan.FeatureSet {
-			effective[k] = v
+	if s.plans != nil {
+		plan, planErr := s.plans.PlanByCode(catalogCtx, row.TenantPlan)
+		if planErr == nil && plan != nil {
+			for k, v := range plan.FeatureSet {
+				effective[k] = v
+			}
 		}
 	}
 	for k, v := range row.TenantFeatureFlags {

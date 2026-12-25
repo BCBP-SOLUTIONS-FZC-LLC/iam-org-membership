@@ -107,7 +107,9 @@ func wrapS3Err(err error) error {
 	}
 	var httpErr *smithyhttp.ResponseError
 	if errors.As(err, &httpErr) {
-		if httpErr.HTTPStatusCode() >= 500 {
+		// Status 0 is a request that got no response (refused, reset): the SDK
+		// reports it as a ResponseError too.
+		if status := httpErr.HTTPStatusCode(); status == 0 || status >= 500 {
 			return domain.NewError(domain.ErrDependencyUnavailable, "storage service unavailable")
 		}
 		return err

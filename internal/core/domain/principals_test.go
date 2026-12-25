@@ -56,3 +56,8 @@ func TestIsReservedSystemPrincipal_NotificationSystem_True(t *testing.T) {
 	assert.True(t, IsReservedSystemPrincipal(uuid.MustParse("00000000-0000-0000-0000-0000000000e1")),
 		"notification-system sentinel must be reserved (LLD rev 2.74)")
 }
+
+func TestIsReservedSystemPrincipal_IngestionSystem_True(t *testing.T) {
+	assert.True(t, IsReservedSystemPrincipal(uuid.MustParse("00000000-0000-0000-0000-0000000000f1")),
+		"ingestion-system sentinel UUID must be recognised as a reserved system principal")
+}

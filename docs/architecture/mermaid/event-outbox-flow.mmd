@@ -37,7 +37,7 @@ sequenceDiagram
     loop every OUTBOX_POLL_INTERVAL
         Runner ->> OB: claim due batch (FOR UPDATE SKIP LOCKED + lease, OUTBOX_CLAIM_LEASE_DURATION)<br/>records of one ordering key publish one at a time, in enqueue order
         Runner ->>+ Router: PublishBatch(envelopes)
-        Note over Router: domain.TopicForEvent(env.Type) — event TYPE, not Envelope.Source.<br/>TenantCreated / TrialStarted → tenant lane, all 12 others → membership lane.<br/>Both lanes always publish, their failures merge into one *events.BatchError.
+        Note over Router: domain.TopicForEvent(env.Type) — event TYPE, not Envelope.Source.<br/>TenantCreated / TrialStarted / TenantSettingChanged → tenant lane, all 10 others → membership lane.<br/>Both lanes always publish, their failures merge into one *events.BatchError.
         Router ->>+ Pub: PublishBatch(lane envelopes)
         Note over Pub: GlueCodec.Encode — version UUID from an in-memory cache,<br/>resolved ONCE at startup via glue:GetSchemaByDefinition with this<br/>build's embedded schema (never "latest", no refresher, no per-event Glue call).<br/>Payload → [0x03][0x00][16-byte UUID] + JSON, base64 into data, dataschema = UUID.<br/>NoopCodec (plain JSON) when GLUE_REGISTRY_*_NAME is unset.
         Pub ->> SNS: Publish (MessageAttributes EventType, traceparent, …)
@@ -48,7 +48,7 @@ sequenceDiagram
             Runner ->> OB: attempts++ with backoff — after OUTBOX_MAX_ATTEMPTS (5) the record moves to outbox_dead_letters<br/>(platform_dlq_messages_total{operation=outbox_publish} pages, replay via Runner.ReprocessDeadLetters)
         end
     end
-    SNS ->> SQS: fan-out filtered by EventType (6 membership subscribers, 2 tenant)
+    SNS ->> SQS: fan-out filtered by EventType (see LLD §7.3.2)
     Note over SNS,SQS: Delivery is NOT ordered end to end (standard topics/queues, concurrent consumers) —<br/>consumers keep their own recency guards (EVT-14).
 
     Note over Q,DLQ: Phase 3 — This service's own inbound pipeline (per queue, outermost first)

@@ -53,3 +53,11 @@ func TestNotificationSystemUUID_LiteralValue(t *testing.T) {
 	assert.NotEqual(t, NotificationSystemSentinelUUID, IamSystemSentinelUUID)
 	assert.Equal(t, "notification-system", NotificationSystemPrincipal, "wire value sent by the Notification router in x-user-id / x-tenant-roles")
 }
+
+// TestTokenIssuerSystemUUID_LiteralValue pins the wire value platform-token-issuer
+// is configured with. Change requires a cross-repo sync.
+func TestTokenIssuerSystemUUID_LiteralValue(t *testing.T) {
+	const want = "00000000-0000-0000-0000-0000000000b2"
+	assert.Equal(t, want, TokenIssuerSystemSentinelUUID)
+	assert.Equal(t, uuid.MustParse(want), TokenIssuerSystemUUID)
+}

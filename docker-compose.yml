@@ -39,7 +39,7 @@ services:
       TOKEN_SERVICE_BASE_URL: http://token-service:8080
       # catalog-orgm-q consumer (optional locally; caches TTL-only when unset).
       SQS_CATALOG_ORGM_QUEUE_URL: http://floci:4566/000000000000/catalog-orgm-q
-      VALKEY_URL: redis:6379
+      VALKEY_URL: redis://redis:6379
       SNS_TOPIC_MEMBERSHIP_ARN: arn:aws:sns:ap-south-1:000000000000:iam-membership-events
       SNS_TOPIC_TENANT_ARN: arn:aws:sns:ap-south-1:000000000000:iam-tenant-events
       SQS_TENANT_ORGM_QUEUE_URL: http://floci:4566/000000000000/tenant-orgm-q
@@ -75,7 +75,7 @@ services:
       floci:
         condition: service_healthy
       catalog-admin:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
       interval: 10s
@@ -101,7 +101,9 @@ services:
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
       - ./scripts/init-dep-dbs.sh:/docker-entrypoint-initdb.d/init-dep-dbs.sh
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d org_membership"]
+      # Over TCP: the temporary server that runs the init scripts listens only
+      # on the socket, and dependants must not start against it.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d org_membership"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -170,9 +172,9 @@ services:
       FLOCI_HOSTNAME: floci
       # init-floci.sh makes dozens of sequential aws CLI round-trips (4 topics,
       # 26 queues incl. DLQs, 13 subscriptions, 2 registries, 13 schemas); floci's default
-      # 30s ready-hook timeout is right at that edge on a busy host and was
-      # observed to trip it. Give real headroom.
-      FLOCI_INIT_HOOKS_TIMEOUT_SECONDS: "90"
+      # 30s ready-hook timeout is right at that edge on a busy host, and 90s was
+      # observed to trip it too. Give real headroom.
+      FLOCI_INIT_HOOKS_TIMEOUT_SECONDS: "300"
     volumes:
       - floci_data:/app/data
       - ./scripts/init-floci.sh:/etc/floci/init/ready.d/init-floci.sh
@@ -193,7 +195,7 @@ services:
              "--schema-id", "RegistryName=iam-tenant-events,SchemaName=TrialStarted"]
       interval: 5s
       timeout: 5s
-      retries: 20
+      retries: 60
 
   floci-ui:
     # Web console for floci — browse SNS/SQS/Glue resources at
@@ -244,7 +246,8 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: devpassword
       KC_HEALTH_ENABLED: "true"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health/ready || exit 1"]
+      # The image has no curl or wget; health is on the management port 9000.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
       interval: 10s
       timeout: 5s
       retries: 15
@@ -274,7 +277,7 @@ services:
       PG_SSLMODE: disable
       PG_MAX_CONNS: "10"
       PG_BOUNCER_MODE: "false"
-      VALKEY_URL: redis:6379
+      VALKEY_URL: redis://redis:6379
       CATALOG_TTL_SECONDS: "60"
       # Publish catalog-change events (NoopCodec — no Glue registry needed).
       CATALOG_SNS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:iam-catalog-events
@@ -292,12 +295,8 @@ services:
         condition: service_healthy
       floci:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/healthz || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 15
-      start_period: 20s
+    # No healthcheck: the image is distroless (no shell or wget). Probe from the
+    # host instead (/healthz, /readyz).
 
   audit-log:
     image: ghcr.io/bcbp-solutions-fzc-llc/iam-audit-log:main
@@ -325,12 +324,8 @@ services:
         condition: service_healthy
       floci:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8088/healthz || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 15
-      start_period: 20s
+    # No healthcheck: the image is distroless (no shell or wget). Probe from the
+    # host instead (/healthz, /readyz).
 
   realm-provisioner:
     # Minimal config following commercial-entailment pattern — keycloak and
@@ -349,7 +344,7 @@ services:
       METRICS_PORT: "9093"
       DATABASE_URL: postgres://postgres:devpassword@postgres:5432/provisioner?sslmode=disable
       MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/provisioner?sslmode=disable
-      VALKEY_URL: redis:6379
+      VALKEY_URL: redis://redis:6379
       AWS_REGION: ap-south-1
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
@@ -366,13 +361,9 @@ services:
       floci:
         condition: service_healthy
       catalog-admin:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 15
-      start_period: 30s
+        condition: service_started
+    # No healthcheck: the image is distroless (no shell or wget). Probe from the
+    # host instead (/healthz, /readyz).
 
   group-mapping:
     image: ghcr.io/bcbp-solutions-fzc-llc/iam-group-mapping:main
@@ -390,9 +381,10 @@ services:
       INTERNAL_HTTP_PORT: "8081"
       METRICS_PORT: "9094"
       ENVIRONMENT: development
-      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/group_mapping?sslmode=disable
+      # Refuses a superuser at runtime; the roles come from scripts/init-dep-dbs.sh.
+      DATABASE_URL: postgres://group_mapping_app:devpassword@postgres:5432/group_mapping?sslmode=disable
       MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/group_mapping?sslmode=disable
-      AUDIT_DRAINER_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/group_mapping?sslmode=disable
+      AUDIT_DRAINER_DATABASE_URL: postgres://group_mapping_audit_drainer:devpassword@postgres:5432/group_mapping?sslmode=disable
       VALKEY_ADDR: redis:6379
       CATALOG_SERVICE_BASE_URL: http://catalog-admin:8081
       SQS_QUEUE_URL: http://floci:4566/000000000000/tenant-lifecycle-groupmap-q
@@ -410,13 +402,9 @@ services:
       floci:
         condition: service_healthy
       catalog-admin:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 15
-      start_period: 20s
+        condition: service_started
+    # No healthcheck: the image is distroless (no shell or wget). Probe from the
+    # host instead (/healthz, /readyz).
 
   delegation:
     image: ghcr.io/bcbp-solutions-fzc-llc/iam-delegation:main
@@ -449,7 +437,8 @@ services:
       AWS_ENDPOINT_URL: http://floci:4566
       ORG_MEMBERSHIP_BASE_URL: http://app:8080
       ORG_MEMBERSHIP_MEMBERSHIP_CHECK_TIMEOUT_MS: "3000"
-      USER_PROFILE_BASE_URL: http://host.docker.internal:8080
+      # user-profile is in the peers profile (fail-open without it).
+      USER_PROFILE_BASE_URL: http://user-profile:8080
       USER_PROFILE_TIMEOUT_MS: "3000"
       OUTBOX_POLL_INTERVAL: 500ms
       OUTBOX_BATCH_SIZE: "50"
@@ -469,12 +458,8 @@ services:
         condition: service_healthy
       floci:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 15
-      start_period: 20s
+    # No healthcheck: the image is distroless (no shell or wget). Probe from the
+    # host instead (/healthz, /readyz).
 
   token-service:
     # iam-token-service — service account management. fail-open dependency:
@@ -524,6 +509,396 @@ services:
         condition: service_healthy
       floci:
         condition: service_healthy
+
+  # ── Peer services (real images) — `docker compose --profile peers up -d` ──
+  # The services that call this one, or that those callers need. They are off by
+  # default. peer-db-init and peer-aws-init create their databases, roles,
+  # queues and topics, and are safe to run again on an existing volume.
+  # The images are whatever was last pushed to :main; `docker compose --profile
+  # peers pull` refreshes them.
+
+  peer-db-init:
+    image: postgres:19-alpine
+    profiles: [peers]
+    environment:
+      PGPASSWORD: devpassword
+    volumes:
+      - ./scripts/init-peer-dbs.sh:/init-peer-dbs.sh:ro
+      - ${TOKEN_ISSUER_DIR:-../../../XPertSharedLib/go/platform-token-issuer}/deploy/db/bootstrap.sql:/issuer-bootstrap.sql:ro
+      - ${NOTIFICATION_COMMON_DIR:-../../Notification/notification-common}/scripts/init-db.sql:/notification-roles.sql:ro
+    entrypoint: ["bash", "/init-peer-dbs.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  peer-aws-init:
+    image: floci/floci:2.6.0-compat
+    profiles: [peers]
+    environment:
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+    volumes:
+      - ./scripts/init-peer-aws.sh:/init-peer-aws.sh:ro
+    entrypoint: ["bash", "/init-peer-aws.sh"]
+    depends_on:
+      floci:
+        condition: service_healthy
+
+  authz-enrichment:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-authz-enrichment:main
+    platform: linux/amd64
+    profiles: [peers]
+    ports:
+      - "8090:8080"
+      - "9191:9091"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-authz-enrichment
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8080"
+      METRICS_PORT: "9090"
+      GRPC_PORT: "9091"
+      VALKEY_URL: redis://redis:6379
+      ORG_MEMBERSHIP_BASE_URL: http://app:8080
+      TENDER_ACL_BASE_URL: http://tender-acl:8080
+      MEMBERSHIP_AUTHZ_QUEUE_URL: http://floci:4566/000000000000/membership-authz-q
+      USER_AUTHZ_QUEUE_URL: http://floci:4566/000000000000/user-authz-q
+      BILLING_AUTHZ_QUEUE_URL: http://floci:4566/000000000000/billing-authz-q
+      TENANT_AUTHZ_QUEUE_URL: http://floci:4566/000000000000/tenant-authz-q
+      TENDER_AUTHZ_QUEUE_URL: http://floci:4566/000000000000/tender-authz-q
+      SHARED_REALM_ISSUER: http://keycloak:8080/realms/trial
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-aws-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  event-consumer:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-event-consumer:main
+    platform: linux/amd64
+    profiles: [peers]
+    ports:
+      - "8092:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-event-consumer
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8080"
+      METRICS_PORT: "9090"
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: event_consumer_app
+      PG_PASSWORD: event_consumer_app_dev_password
+      PG_DBNAME: event_consumer
+      PG_SSLMODE: disable
+      MIGRATION_DATABASE_URL: postgres://event_consumer_migrator:event_consumer_migrator_dev_password@postgres:5432/event_consumer?sslmode=disable
+      WEBHOOK_HMAC_SECRET: dev-only-hmac-secret-at-least-32-bytes-long
+      SHARED_TRIAL_REALM: trial
+      SQS_KEYCLOAK_QUEUE_URL: http://floci:4566/000000000000/keycloak-event-consumer-q
+      SQS_TENANT_EVENTS_QUEUE_URL: http://floci:4566/000000000000/tenant-eventconsumer-q
+      SNS_TOPIC_AUTH_ARN: arn:aws:sns:ap-south-1:000000000000:iam-auth-events
+      USER_PROFILE_BASE_URL: http://user-profile:8080
+      ORG_MEMBERSHIP_BASE_URL: http://app:8080
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+      peer-aws-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  tender-acl:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-tender-acl:main
+    platform: linux/amd64
+    profiles: [peers]
+    ports:
+      - "8093:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-tender-acl
+      OBSERVABILITY_DOMAIN: iam
+      HTTP_PORT: "8080"
+      METRICS_PORT: "9090"
+      DATABASE_URL: postgres://tender_acl_app:tender_acl_app_dev_password@postgres:5432/tender_acl?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/tender_acl?sslmode=disable
+      AUDIT_DRAINER_DATABASE_URL: postgres://tender_acl_audit_drainer:tender_acl_audit_drainer_dev_password@postgres:5432/tender_acl?sslmode=disable
+      VALKEY_ADDR: redis:6379
+      CORE_INTERNAL_BASE_URL: http://app:8080
+      SQS_QUEUE_URL: http://floci:4566/000000000000/tenant-lifecycle-tenderacl-q
+      MEMBER_REMOVAL_SQS_QUEUE_URL: http://floci:4566/000000000000/member-removal-tenderacl-q
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+      peer-aws-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  user-profile:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-user-profile:main
+    platform: linux/amd64
+    profiles: [peers]
+    ports:
+      - "8094:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-user-profile
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8080"
+      METRICS_PORT: "9090"
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: user_profile_app
+      PG_PASSWORD: devpassword
+      PG_DBNAME: user_profile
+      PG_SSLMODE: disable
+      PG_BOUNCER_MODE: "false"
+      MIGRATION_DATABASE_URL: postgres://user_profile_migrator:devpassword@postgres:5432/user_profile?sslmode=disable
+      SYSTEM_DATABASE_URL: postgres://user_profile_migrator:devpassword@postgres:5432/user_profile?sslmode=disable
+      VALKEY_URL: redis://redis:6379
+      SNS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:iam.user.events
+      SQS_QUEUE_URL: http://floci:4566/000000000000/tenant-lifecycle-user-profile-q
+      DELEGATION_EVENTS_QUEUE_URL: http://floci:4566/000000000000/delegation-ended-user-profile-q
+      S3_BUCKET: user-profile-signatures
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+      peer-aws-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  commercial-billing:
+    image: ghcr.io/bcbp-solutions-fzc-llc/commercial-billing:main
+    platform: linux/amd64
+    profiles: [peers]
+    ports:
+      - "8095:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: commercial-billing
+      OBSERVABILITY_DOMAIN: commercial
+      APP_PORT: "8080"
+      METRICS_PORT: "9090"
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_DBNAME: billing
+      PG_USER: billing_app
+      PG_PASSWORD: devpassword
+      PG_SSLMODE: disable
+      PG_BOUNCER_MODE: "false"
+      PG_SYSTEM_USER: billing_system
+      PG_SYSTEM_PASSWORD: devpassword
+      PG_AUDIT_DRAINER_USER: billing_audit_drainer
+      PG_AUDIT_DRAINER_PASSWORD: devpassword
+      MIGRATION_DATABASE_URL: postgres://billing_migrator:devpassword@postgres:5432/billing?sslmode=disable
+      RUN_MIGRATIONS: "true"
+      SNS_BILLING_EVENTS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:billing-events
+      SQS_TENANT_BILLING_QUEUE_URL: http://floci:4566/000000000000/tenant-billing-q
+      SQS_USAGE_BILLING_QUEUE_URL: http://floci:4566/000000000000/usage-billing-q
+      USAGE_BILLING_CONSUMER_ENABLED: "false"
+      STRIPE_BASE_URL: http://stripe-mock:12111
+      STRIPE_API_KEY: rk_test_local
+      STRIPE_WEBHOOK_SECRETS: whsec_local
+      TENANT_APP_BASE_URL: http://localhost:3000
+      CORE_BASE_URL: http://app:8080
+      RP_BASE_URL: http://realm-provisioner:8080
+      ENTITLEMENTS_BASE_URL: http://commercial-entitlements:8080
+      AUDIT_LOG_BASE_URL: http://audit-log:8088
+      AUDIT_SOURCE_SERVICE: commercial-billing
+      AUDIT_CALLER_DOMAIN: commercial
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+      peer-aws-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  stripe-mock:
+    image: stripe/stripe-mock:latest
+    profiles: [peers]
+
+  commercial-entitlements:
+    image: ghcr.io/bcbp-solutions-fzc-llc/commercial-entitlements:main
+    platform: linux/amd64
+    profiles: [peers]
+    ports:
+      - "8096:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: commercial-entitlements
+      OBSERVABILITY_DOMAIN: commercial
+      APP_PORT: "8080"
+      METRICS_PORT: "9090"
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: commercial_entitlements_app
+      PG_PASSWORD: devpassword
+      PG_DBNAME: commercial_entitlements
+      PG_SSLMODE: disable
+      PG_BOUNCER_MODE: "false"
+      DATABASE_URL: postgres://commercial_entitlements_app:devpassword@postgres:5432/commercial_entitlements?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://commercial_entitlements_migrator:devpassword@postgres:5432/commercial_entitlements?sslmode=disable
+      SYSTEM_DATABASE_URL: postgres://commercial_entitlements_migrator:devpassword@postgres:5432/commercial_entitlements?sslmode=disable
+      RUN_MIGRATIONS: "true"
+      VALKEY_URL: redis://redis:6379
+      SNS_TOPIC_ENTITLEMENTS_ARN: arn:aws:sns:ap-south-1:000000000000:entitlement-events
+      SQS_BILLING_ENTITLEMENTS_QUEUE_URL: http://floci:4566/000000000000/billing-entitlements-q
+      SQS_TENANT_ENTITLEMENTS_QUEUE_URL: http://floci:4566/000000000000/tenant-entitlements-q
+      SQS_CATALOG_ENTITLEMENTS_QUEUE_URL: http://floci:4566/000000000000/catalog-entitlements-q
+      SQS_MEMBERSHIP_ENTITLEMENTS_QUEUE_URL: http://floci:4566/000000000000/membership-entitlements-q
+      IAM_CATALOG_BASE_URL: http://catalog-admin:8081
+      IAM_ORG_BASE_URL: http://app:8080
+      AUDIT_LOG_BASE_URL: http://audit-log:8088
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+      peer-aws-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  notification-migrate:
+    image: ghcr.io/bcbp-solutions-fzc-llc/notification-migrate:main
+    platform: linux/amd64
+    profiles: [peers]
+    environment:
+      APP_ENV: dev
+      MIGRATION_DATABASE_URL: postgres://notification_migrator:devpassword@postgres:5432/notification?sslmode=disable
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+
+  notification-router:
+    image: ghcr.io/bcbp-solutions-fzc-llc/notification-router:main
+    platform: linux/amd64
+    profiles: [peers]
+    ports:
+      - "8097:9090"
+    environment:
+      APP_ENV: dev
+      APP_NAME: notification-router
+      OBSERVABILITY_DOMAIN: notification
+      METRICS_PORT: "9090"
+      DATABASE_URL: postgres://notification_router:devpassword@postgres:5432/notification?sslmode=disable
+      VALKEY_URL: redis://redis:6379
+      ORG_MEMBERSHIP_BASE_URL: http://app:8080
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+      peer-aws-init:
+        condition: service_completed_successfully
+      notification-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # platform-token-issuer publishes no image: build it first with
+  # `docker build` in its checkout (TOKEN_ISSUER_DIR). It calls I-8 and I-17 as
+  # token-issuer-system, so `app` must be built from a commit that has LLD rev 2.79.
+  openbao:
+    image: openbao/openbao:2.7.3
+    profiles: [peers]
+    command: ["server", "-dev", "-dev-root-token-id=root", "-dev-listen-address=0.0.0.0:8200"]
+    healthcheck:
+      test: ["CMD-SHELL", "BAO_ADDR=http://127.0.0.1:8200 bao status"]
+      interval: 2s
+      retries: 30
+
+  openbao-setup:
+    image: openbao/openbao:2.7.3
+    profiles: [peers]
+    environment:
+      BAO_ADDR: http://openbao:8200
+      BAO_TOKEN: root
+    volumes:
+      - ${TOKEN_ISSUER_DIR:-../../../XPertSharedLib/go/platform-token-issuer}/deploy/openbao:/openbao-setup:ro
+    entrypoint: ["sh", "/openbao-setup/key-setup.sh"]
+    depends_on:
+      openbao:
+        condition: service_healthy
+
+  token-issuer:
+    image: ${TOKEN_ISSUER_IMAGE:-platform-token-issuer:local}
+    profiles: [peers]
+    ports:
+      - "8098:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: platform-token-issuer
+      APP_PORT: "8080"
+      METRICS_PORT: "9090"
+      PG_BOUNCER_MODE: "false"
+      DATABASE_URL: postgres://tokenissuer_app:apppassword@postgres:5432/tokenissuer?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/tokenissuer?sslmode=disable
+      ISSUER_URL: http://token-issuer:8080
+      ISSUER_CALLER_MAP_PATH: /etc/issuer/policy.yaml
+      OPENBAO_ADDR: http://openbao:8200
+      OPENBAO_TOKEN: root
+      KEYCLOAK_PUBLIC_URL: http://keycloak:8080
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      ORG_MEMBERSHIP_URL: http://app:8080
+      REALM_PROVISIONER_URL: http://realm-provisioner:8080
+      ISSUER_SERVICE_ROLE: token-issuer-system
+      ISSUER_SERVICE_USER_ID: "00000000-0000-0000-0000-0000000000b2"
+      AUDIT_LOG_BASE_URL: http://audit-log:8088
+      AUDIT_SOURCE_SERVICE: platform-token-issuer
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      peer-db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      openbao-setup:
+        condition: service_completed_successfully
+    volumes:
+      - ${TOKEN_ISSUER_DIR:-../../../XPertSharedLib/go/platform-token-issuer}/deploy/local/policy.yaml:/etc/issuer/policy.yaml:ro
 
 volumes:
   postgres_data:

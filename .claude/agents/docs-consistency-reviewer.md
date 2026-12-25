@@ -46,7 +46,7 @@ These may describe what was true at the time, for example a revision row saying 
    Typical misses:
    - `.claude/CLAUDE.md` *and* `README.md` both state the endpoint count and ID ranges. Both must change when a route is added or retired, along with LLD §5.1's count table, §5.4's catalogue and `.claude/api-caching-events.md`;
    - LLD §10.4 (authorization rules), §5.4 per-route `Auth` lines and the handler swag `@Description` after a role change;
-   - LLD §10.2's CD-19 table and `.claude/operations.md` after a Helm caller (`commercialCallers`, `workflowCallers`, `signupBffCaller`, `tenderCaller`, `llmWorkersCaller`) changes;
+   - LLD §10.2's CD-19 table and `.claude/operations.md` after a Helm caller (`commercialCallers`, `workflowCallers`, `signupBffCaller`, `tenderCaller`, `llmApiCaller`, `llmWorkersCaller`, `notificationCallers`, `ingestionCaller`, `tokenIssuerCaller`) changes;
    - LLD §12, `.env-example`, the README env table, Helm `values.yaml` and the startup env table in `cmd/server/main.go` after an env-var change;
    - LLD §11, `docs/observability/` and `.claude/operations.md` after a metric change;
    - LLD §4, `.claude/database-schema.md` (table count, invariants, the migration list) and the migration list in `.claude/CLAUDE.md` after a migration;

@@ -668,6 +668,9 @@ func main() {
 	authzSvc := service.NewAuthZService(authzRepo, catalogReader, catalogReader, cache).
 		WithRoles(catalogReader).
 		WithLogger(log)
+	// Fresh reads (I-8/I-17 with Cache-Control: no-cache) use no cache at all.
+	freshCatalog := catalogReader.Uncached()
+	authzSvc.WithFreshCatalog(freshCatalog, freshCatalog, freshCatalog)
 	provisioningSvc := service.NewProvisioningService(tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo, deptRoleLabelRepo, tenantDeptRepo, catalogReader, catalogReader, txRunner, cache, rpClient).WithLogger(log).
 		WithSharedTrialRealm(sharedTrialRealm).
 		WithParkedEvents(parkedEvents, membershipConsumer).
@@ -675,6 +678,7 @@ func main() {
 		WithCatalog(catalogReader)
 	tenantSvc := service.NewTenantService(tenantRepo, cache, rpClient).
 		WithPlanCatalog(catalogReader).
+		WithFreshPlanCatalog(freshCatalog).
 		WithIDPReader(rpClient).
 		WithTxRunner(txRunner).
 		WithSubscriptionGraceDays(subscriptionGraceDays)

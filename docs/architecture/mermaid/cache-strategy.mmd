@@ -10,7 +10,6 @@ flowchart TD
 
     subgraph declared["Declared but NOT populated — invalidated on write, never Get/Set (§6.1)"]
         d1["om:members:{tenant}:{limit} — P-4 list handler always reads Postgres directly"]
-        d2["om:roles:{tenant} — no read path checks this key"]
         d3["om:locale:{tenant} — I-9 reads through om:tenant instead; this key is vestigial"]
         d4["om:dept_members:{tenant}:{dept} — zero call sites anywhere, not even DEL"]
     end

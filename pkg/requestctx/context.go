@@ -89,6 +89,13 @@ func (rc *RequestContext) IsIngestionSystem() bool {
 	return rc.HasRole(IngestionSystemPrincipal)
 }
 
+// IsTokenIssuerSystem reports whether the caller is the token-issuer-system
+// principal (platform-token-issuer, LLD rev 2.79). Accepted only on I-17 and
+// I-8.
+func (rc *RequestContext) IsTokenIssuerSystem() bool {
+	return rc.HasRole(TokenIssuerSystemPrincipal)
+}
+
 type requestIDKey struct{}
 
 // WithRequestID returns ctx carrying the request's correlation ID

@@ -92,6 +92,12 @@ type e2eEnv struct {
 // newE2EEnv provisions PG + wires the stack + boots the httptest server.
 func newE2EEnv(t *testing.T) *e2eEnv {
 	t.Helper()
+	return newE2EEnvWithCache(t, nil)
+}
+
+// newE2EEnvWithCache is newE2EEnv with the I-8 and om:tenant caches wired.
+func newE2EEnvWithCache(t *testing.T, cache port.Cache) *e2eEnv {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping e2e test in short mode")
 	}
@@ -132,10 +138,12 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	catalogRoles := &fakeCatalogRoles{}
 
 	// Services.
-	authzSvc := service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, nil).WithRoles(catalogRoles)
+	authzSvc := service.NewAuthZService(authzRepo, catalogPlans, catalogDepts, cache).WithRoles(catalogRoles).
+		WithFreshCatalog(catalogPlans, catalogDepts, catalogRoles)
 	provisioningSvc := service.NewProvisioningService(tenantRepo, membershipRepo, tenantRoleRepo, deptMemRepo, deptRoleLabelRepo, tenantDeptRepo, catalogDepts, catalogPlans, txRunner, nil, rp).
 		WithCatalog(catalogRoles)
-	tenantSvc := service.NewTenantService(tenantRepo, nil, rp)
+	tenantSvc := service.NewTenantService(tenantRepo, cache, rp).
+		WithPlanCatalog(catalogPlans).WithFreshPlanCatalog(catalogPlans)
 	deptSvc := service.NewDepartmentService(catalogDepts, tenantDeptRepo, nil)
 	membershipSvc := service.NewMembershipService(membershipRepo, tenantRoleRepo, deptMemRepo, tenantRepo, invitationRepo, nil, rp, wf, txRunner, nil).
 		WithCatalog(catalogRoles)

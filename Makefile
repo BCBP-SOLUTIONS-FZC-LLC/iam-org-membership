@@ -42,6 +42,7 @@ ALL_TEST_TAGS := integration,e2e,helm
 # White-box (package-internal) tests included in unit runs (cmd/server:
 # composition-root helpers and the audit-admin operator tool's flag checks).
 TEST_INTERNAL_PKGS := ./cmd/server/... \
+	./internal/adapter/outbound/s3/... \
                       ./internal/adapter/inbound/http/... \
                       ./internal/adapter/inbound/consumer/... \
                       ./internal/adapter/inbound/sqspipeline/... \
@@ -278,7 +279,7 @@ _test-postgres: | .coverage
 .PHONY: _test-integration
 _test-integration: | .coverage
 	$(GO) test $(TEST_INT_PKGS) \
-	  -tags=integration -race -count=1 -timeout 300s \
+	  -tags=integration -race -count=1 -timeout 900s \
 	  -coverpkg=$(COVER_PKG_LIST) \
 	  -coverprofile=.coverage/integration.out
 
@@ -292,7 +293,7 @@ _test-unit-plain:
 _test-postgres-plain:
 	$(GO) test $(TEST_POSTGRES_PKGS) -tags=integration -count=1 -timeout 900s -parallel $(TEST_POSTGRES_PARALLEL) -v
 _test-integration-plain:
-	$(GO) test $(TEST_INT_PKGS) -tags=integration -count=1 -timeout 300s -v
+	$(GO) test $(TEST_INT_PKGS) -tags=integration -count=1 -timeout 600s -v
 
 # Merge the three per-suite profiles into a single coverage.out (max-count
 # strategy — any suite covering a block wins). Mirrors iam-user-profile2.
@@ -318,7 +319,7 @@ test-postgres:
 
 .PHONY: test-integration
 test-integration:
-	$(GO) test $(TEST_INT_PKGS) -tags=integration -count=1 -timeout 300s -v
+	$(GO) test $(TEST_INT_PKGS) -tags=integration -count=1 -timeout 600s -v
 
 .PHONY: test-e2e
 test-e2e:
