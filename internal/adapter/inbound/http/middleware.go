@@ -43,6 +43,7 @@ type bridgedIdentity struct {
 //   - "llm-system"        → LlmSystemUUID (llm-workers, LLD rev 2.69)
 //   - "notification-system" → NotificationSystemUUID (Notification router, LLD rev 2.74)
 //   - "ingestion-system"  → IngestionSystemUUID (LLM Ingestion Service, LLD rev 2.77)
+//   - "token-issuer-system" → TokenIssuerSystemUUID (platform-token-issuer, LLD rev 2.79)
 func parseBridgedIdentity(in bridgedIdentity) (*requestctx.RequestContext, *problem.Error) {
 	var userID uuid.UUID
 	switch in.UserIDStr {
@@ -56,6 +57,8 @@ func parseBridgedIdentity(in bridgedIdentity) (*requestctx.RequestContext, *prob
 		userID = requestctx.NotificationSystemUUID
 	case requestctx.IngestionSystemPrincipal:
 		userID = requestctx.IngestionSystemUUID
+	case requestctx.TokenIssuerSystemPrincipal:
+		userID = requestctx.TokenIssuerSystemUUID
 	default:
 		id, err := uuid.Parse(in.UserIDStr)
 		if err != nil {
@@ -204,6 +207,14 @@ var ingestionSystemAllowedRoutes = map[string]bool{
 	"GET /api/v1/internal/tenants/:id/plan-context": true, // I-17 — erasure-check
 }
 
+// tokenIssuerSystemAllowedRoutes is the per-route allow-list for the
+// token-issuer-system principal (platform-token-issuer, LLD rev 2.79): tenant
+// status (I-17) and one user's membership (I-8). Nothing else, and no writes.
+var tokenIssuerSystemAllowedRoutes = map[string]bool{
+	"GET /api/v1/internal/tenants/:id/plan-context": true, // I-17 — tenant status
+	"GET /api/v1/internal/users/:id/memberships":    true, // I-8  — membership and roles
+}
+
 // RequireInternalCaller gates /api/v1/internal/* routes. It accepts:
 //   - iam-system principal on every internal route (existing AUTH-5 behaviour)
 //   - commercial-system principal on the three CD-19 routes only
@@ -212,6 +223,8 @@ var ingestionSystemAllowedRoutes = map[string]bool{
 //   - notification-system principal on I-21, I-17, I-9 and I-8 only (see
 //     notificationSystemAllowedRoutes)
 //   - ingestion-system principal on I-17 only (see ingestionSystemAllowedRoutes)
+//   - token-issuer-system principal on I-17 and I-8 only (see
+//     tokenIssuerSystemAllowedRoutes)
 //
 // Any other caller, or a restricted principal on a route outside its allow-list,
 // receives 403 insufficient_role. NetworkPolicy + Istio AuthorizationPolicy
@@ -266,6 +279,16 @@ func RequireInternalCaller() gin.HandlerFunc {
 				return
 			}
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("ingestion-system is not authorised on this internal route"))
+			return
+		}
+		if rc.IsTokenIssuerSystem() {
+			// token-issuer-system: I-17 and I-8 only (LLD rev 2.79).
+			key := c.Request.Method + " " + c.FullPath()
+			if tokenIssuerSystemAllowedRoutes[key] {
+				c.Next()
+				return
+			}
+			gincommon.AbortWithProblem(c, problem.NewForbiddenError("token-issuer-system is not authorised on this internal route"))
 			return
 		}
 		gincommon.AbortWithProblem(c, problem.NewForbiddenError("internal route requires iam-system role"))
@@ -488,7 +511,8 @@ func toDomainProblem(err error) error {
 // (iam-system, …00a1) is accepted only on /api/v1/internal/* routes. The
 // other reserved principals — commercial-system (…00c1, CD-19) and
 // llm-system (…00d1) and notification-system (…00e1) and ingestion-system
-// (…00f1) — are refused the same way (LLD rev 2.69, 2.74, 2.77). On
+// (…00f1) and token-issuer-system (…00b2) — are refused the same way (LLD rev
+// 2.69, 2.74, 2.77, 2.79). On
 // tenant-facing and operator routes it is refused with 403 and never widens
 // access (BUG-7). Register it first on those groups, before any gate that
 // would otherwise skip its checks for iam-system.
@@ -501,7 +525,8 @@ func RejectSystemPrincipal() gin.HandlerFunc {
 			rc.IsCommercialSystem() || rc.UserID == requestctx.CommercialSystemUUID ||
 			rc.IsLlmSystem() || rc.UserID == requestctx.LlmSystemUUID ||
 			rc.IsNotificationSystem() || rc.UserID == requestctx.NotificationSystemUUID ||
-			rc.IsIngestionSystem() || rc.UserID == requestctx.IngestionSystemUUID) {
+			rc.IsIngestionSystem() || rc.UserID == requestctx.IngestionSystemUUID ||
+			rc.IsTokenIssuerSystem() || rc.UserID == requestctx.TokenIssuerSystemUUID) {
 			gincommon.AbortWithProblem(c, problem.NewForbiddenError("the system principal is accepted only on internal routes").
 				WithCode(apierrors.CodeInsufficientRole))
 			return

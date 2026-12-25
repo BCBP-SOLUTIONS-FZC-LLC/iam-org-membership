@@ -6,6 +6,21 @@ This service has never been deployed to any environment — there is no released
 
 ## [Unreleased]
 
+### Added (2026-12-25 — Platform Token Issuer support, LLD rev 2.79)
+
+- **Fresh reads on I-17 and I-8** — `Cache-Control: no-cache` reads the database and no cache (`om:tenant`, `om:memberships` and the catalog caches) and answers with `X-Read-Consistency: fresh`; no other answer carries that header. Live Catalog calls are bounded to 500 ms with no stale fallback. Behaviour without the request header is unchanged.
+- **`token-issuer-system` principal** (`00000000-0000-0000-0000-0000000000b2`) — I-17 and I-8 only, `403` elsewhere (`tokenIssuerSystemAllowedRoutes`); reserved against membership creation and role grants.
+- **Helm `tokenIssuerCaller`** — NetworkPolicy and Istio AuthorizationPolicy grant for `platform-token-issuer`, disabled by default and in every environment overlay.
+- **Fixed:** a failed automation-principal lookup on I-8 is now an error, not `404 member_not_found`; the 500 ms Catalog budget of a fresh read starts after the database read.
+- **Fixed:** tenant logo calls answered `500` instead of `503 dependency_unavailable` when S3 could not be reached.
+- **Fixed:** plan fetches from Catalog failed to decode (`trial_profiles` is an object, not a list), so tenant provisioning answered `503 catalog_unavailable` and plan feature flags were missing.
+- **Fixed:** the `ingestion-system` user id (`…00f1`) is reserved against membership creation and role grants.
+- **Local stack:** `docker compose --profile peers` adds AuthZ Enrichment, Event Consumer, Tender ACL, User Profile, Billing, Entitlements, the Notification router and the platform token issuer.
+- **Local stack fixes:** health checks that could never pass on distroless images and Keycloak; a Postgres check that passed during first-time init; `VALKEY_URL` values that dialled `localhost`; Group Mapping running as a superuser; a longer floci init timeout.
+- **Dependencies:** AWS SDK patch updates, `pgx` 5.14.0, `golangci-lint` 2.16.0, `audittypecheck` 0.1.4; platform libraries already current.
+- **Build:** the integration test timeout is raised from 300 s to 900 s with `-race` and 600 s without.
+- **Outstanding:** enabling `tokenIssuerCaller` per environment needs IAM and Security approval of the issuer (its ADR-0010 is Proposed).
+
 ### Added / Fixed (2026-12-24 — Cross-service compatibility audit: ADR-0009 integration gaps + dependency alignment)
 
 - **`CatalogRole.IsAssignable bool`** — decoded from CAT-I3 `is_assignable` field and propagated through `port.CatalogRole`, `domain.CatalogRole`, `catalog_service.go`, and `membership_service.go`. `ReconcileRoles` (P-28) now rejects any role with `IsAssignable=false` with `400 invalid_role`; previously only the `member` role was guarded by name check.

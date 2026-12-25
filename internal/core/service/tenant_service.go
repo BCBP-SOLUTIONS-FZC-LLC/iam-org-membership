@@ -33,6 +33,8 @@ type TenantService struct {
 	idpReader port.RealmIDPReader    // optional; used by plan-change-check (I-18)
 	txRunner  port.TxRunner          // optional; when set, residency_mode changes publish TenantSettingChanged
 	graceDays int                    // SUBSCRIPTION_GRACE_DAYS; 0 → domain.DefaultSubscriptionGraceDays
+	// freshPlans is the uncached plan catalog reader, for fresh reads.
+	freshPlans port.PlanCatalogReader
 }
 
 // WithSubscriptionGraceDays sets the read-only grace window used for
@@ -192,6 +194,30 @@ func (s *TenantService) Get(ctx context.Context, tenantID uuid.UUID) (*domain.Te
 	}
 	s.setCached(ctx, t)
 	return t, nil
+}
+
+// GetFresh reads the tenant row from the database, never om:tenant, and writes
+// no cache (I-17 with `Cache-Control: no-cache`, LLD rev 2.79).
+func (s *TenantService) GetFresh(ctx context.Context, tenantID uuid.UUID) (*domain.Tenant, error) {
+	return s.tenants.FindByID(ctx, tenantID)
+}
+
+// WithFreshPlanCatalog attaches a plan catalog reader that uses no cache
+// (CatalogService.Uncached), for EffectiveBrandingFresh.
+func (s *TenantService) WithFreshPlanCatalog(plans port.PlanCatalogReader) *TenantService {
+	s.freshPlans = plans
+	return s
+}
+
+// EffectiveBrandingFresh is EffectiveBranding without any cache. Without an
+// uncached reader, or when Catalog does not answer within freshCatalogBudget,
+// only the tenant's own override counts.
+func (s *TenantService) EffectiveBrandingFresh(ctx context.Context, t *domain.Tenant) (domain.BrandingLevel, error) {
+	fresh := *s
+	fresh.plans = s.freshPlans
+	ctx, cancel := context.WithTimeout(ctx, freshCatalogBudget)
+	defer cancel()
+	return fresh.EffectiveBranding(ctx, t)
 }
 
 // EffectiveBranding resolves t's custom_branding entitlement:

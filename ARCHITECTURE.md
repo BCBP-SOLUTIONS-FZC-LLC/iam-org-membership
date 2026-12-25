@@ -2,7 +2,7 @@
 
 This document describes the internal structure, dependency rules, and runtime data flows of `iam-org-membership`.
 
-`iam-org-membership` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership`, Go 1.26.10 (toolchain go1.27.5)) deployed as a containerised microservice (HPA 2–8 replicas), refining **IAM HLD v1.41 §5.6** (LLD v2.78, `docs/lld/iam-lld-org-membership-service.md`; where LLD and HLD disagree, HLD is authoritative). It owns the **organizational layer** of the IAM platform — tenants, department activation, tenant/department memberships, tenant-level role grants, and the invite→accept staging flow — and is the source of truth AuthZ Enrichment reads on **I-8** (`GET /api/v1/internal/users/:id/memberships`), the hottest path in the system, hit on every authenticated request (SLO 15 ms p99 hit / 30 ms p99 miss). It ships as **three binaries from one image**: `cmd/server` (the full HTTP surface — public/internal/operator — plus three inbound SQS consumers, the transactional outbox runner, the platform-audit outbox runner and five metric-exporter goroutines), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 8 CronJobs) and `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job, then exits).
+`iam-org-membership` is a **private Go service** (`github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership`, Go 1.26.10 (toolchain go1.27.5)) deployed as a containerised microservice (HPA 2–8 replicas), refining **IAM HLD v1.41 §5.6** (LLD v2.79, `docs/lld/iam-lld-org-membership-service.md`; where LLD and HLD disagree, HLD is authoritative). It owns the **organizational layer** of the IAM platform — tenants, department activation, tenant/department memberships, tenant-level role grants, and the invite→accept staging flow — and is the source of truth AuthZ Enrichment reads on **I-8** (`GET /api/v1/internal/users/:id/memberships`), the hottest path in the system, hit on every authenticated request (SLO 15 ms p99 hit / 30 ms p99 miss). It ships as **three binaries from one image**: `cmd/server` (the full HTTP surface — public/internal/operator — plus three inbound SQS consumers, the transactional outbox runner, the platform-audit outbox runner and five metric-exporter goroutines), `cmd/reconciler` (a single binary dispatched by `--job=<name>`, covering 8 CronJobs) and `cmd/migrate` (applies the schema once per release as a Helm pre-install/pre-upgrade hook Job, then exits).
 
 This repo is the end-state of a completed **service decomposition** (ADR-0007 + ADR-0008): departments/plans catalog ownership moved to Catalog / Admin Config Service, SAML group→dept/role mapping moved to Group Mapping / JIT Config Service, tender ACL overlays moved to Tender ACL Service, and delegation grants + OOO coordination moved to Delegation Service. This repo — "Core" — is what's left after all four extractions; the removal has already landed on this branch (pre-production, no staged expand/contract needed).
 
@@ -34,7 +34,7 @@ graph TD
 
     subgraph adapters_out["Outbound Adapters  —  internal/adapter/outbound/"]
         postgres["postgres/\nTenantRepository · TenantDepartmentRepository\nMembershipRepository · TenantRoleRepository (incl. ListByUsers — P-4 batch)\nDeptMembershipRepository (incl. ListByUsers — P-4 batch) · DeptRoleLabelRepository\nInvitationRepository · InboxRepository (platform-events inbox.Store Process/Prune)\nAuthZRepository · ReconcilerStore · GaugeRepository\nTenantRepository on the BYPASSRLS sysPool: I-16 ListSubscriptionLapses + PUB-1 ResolveByIdentifier\nTxRunner (RunInTxWithRetryOpts + wrapConnErr; injects EventPublisher + AuditRecorder into tx ctx)\nMigrateSchema (outbox schema + audit-outbox schema + domain migrations)\nOptimistic locking (record_version) on 7 of 10 tables (TRG-1)\nmigrations/ — 000000_initial_schema (consolidated, single source of truth)"]
-        valkey["valkey/\nCacheAdapter (go-redis/v9) — advisory only (CACHE-2/CACHE-9)\n50ms read/write timeout hardcoded, no env var\nWorking caches: om:memberships · om:tenant · om:seat_usage · om:plans/departments (+:stale)\nom:grm/gdm/gtrm (+:stale)\nDeclared, not populated: om:members · om:roles · om:locale · om:dept_members"]
+        valkey["valkey/\nCacheAdapter (go-redis/v9) — advisory only (CACHE-2/CACHE-9)\n50ms read/write timeout hardcoded, no env var\nWorking caches: om:memberships · om:tenant · om:seat_usage · om:roles · om:roster · om:plans/departments (+:stale)\nom:grm/gdm/gtrm (+:stale)\nDeclared, not populated: om:members · om:roles · om:locale · om:dept_members"]
         eventbus["eventbus/\nPublisher.Enqueue — outbox.EnqueueOrdered keyed {tenant_id}/{subject}\n  under pg_advisory_xact_lock (outbox.Enqueue when no subject)\nRoutingPublisher (own local type, not platform-events)\n  routes by domain.TopicForEvent(env.Type) →\n    iam.membership.events (10 events)\n    iam.tenant.events (3 events: TenantCreated, TrialStarted, TenantSettingChanged)\nOutbox runner · ValidatingCodec (enqueue-time) · GlueCodec ×2 (publish-time, events.WithCodec)\nschemas/*.json embedded via //go:embed"]
         auditrecorder["auditrecorder/\nport.AuditRecorder impl over platform-audit auditoutbox.Enqueuer\nAL-5 entries → pending_audit_entries on the business tx (PA-INV-3)\nLoadConfig: AUDIT_* (AUDIT_SOURCE_SERVICE default iam-org-membership)\nAudit Log outage never fails a request (AUDIT-CALLER-1)"]
         httpx["httpx/\nNewClient(timeout) — shared otelhttp transport\nW3C traceparent + x-request-id forwarding"]
@@ -363,7 +363,7 @@ sequenceDiagram
     Note over OBS: PanicRecovery · RequestID · Tracing · CorrelationHeaders<br/>Metrics · Logging · Timeout (30s) — gincommon.ObservabilityMiddlewares<br/>NormalizeAuthErrors buffers 400/401 only and adds the code field
 
     OBS ->>+ AUTH: c.Next()
-    Note over AUTH: RequireAuth — 401 missing_/ambiguous_identity_headers if absent or repeated<br/>ContextMiddleware — build RequestContext{UserID,TenantID,Roles}<br/>GUCBridgeMiddleware — pgcommon.WithGUCSet(ctx) + requestctx.WithRequestID,<br/>the pool's GUCProvider binds app.user_id/app.tenant_id/app.tenant_roles<br/>transaction-locally on every checkout (RLS-6)<br/>RequireInternalCaller — iam-system on all /internal/*; commercial-system (I-11/I-17/I-18) and llm-system (I-8) per allow-list (AUTH-5/IAPI-2)
+    Note over AUTH: RequireAuth — 401 missing_/ambiguous_identity_headers if absent or repeated<br/>ContextMiddleware — build RequestContext{UserID,TenantID,Roles}<br/>GUCBridgeMiddleware — pgcommon.WithGUCSet(ctx) + requestctx.WithRequestID,<br/>the pool's GUCProvider binds app.user_id/app.tenant_id/app.tenant_roles<br/>transaction-locally on every checkout (RLS-6)<br/>RequireInternalCaller — iam-system on all /internal/*; commercial-system (I-11/I-17/I-18), llm-system (I-8), notification-system (I-21/17/9/8), ingestion-system (I-17) and token-issuer-system (I-17/I-8) per allow-list (AUTH-5/IAPI-2)
 
     AUTH ->>+ H: c.Next()
     Note over H: parse :id and ?tenant_id= (uuid.Parse) → 400 invalid_uuid on fail<br/>bind ?tenant_id= as app.tenant_id (requestctx.WithTenant, IAPI-6) — overrides a mismatched x-tenant-id<br/>RLS then scopes every row to that tenant
@@ -409,9 +409,11 @@ sequenceDiagram
             RequireJSONContentType               — 415 on a non-JSON POST/PUT/PATCH body
               [/tenants group] RequireActiveTenant · RequireActiveMembership   — TRIAL-4/§16 A53, public routes only
               [/operator group] RequireOperatorRole                            — AUTH-6
-              [/internal group] RequireInternalCaller                          — AUTH-5/IAPI-2, CD-19 (iam-system all; commercial-system I-11/17/18; llm-system I-8; notification-system I-21/17/9/8; ingestion-system I-17)
+              [/internal group] RequireInternalCaller                          — AUTH-5/IAPI-2, CD-19 (iam-system all; commercial-system I-11/17/18; llm-system I-8; notification-system I-21/17/9/8; ingestion-system I-17; token-issuer-system I-17/8)
                 Handler ← executes here
 ```
+
+**Fresh reads (I-8, I-17; LLD rev 2.79, CACHE-12).** A request with `Cache-Control: no-cache` skips `om:memberships`, `om:tenant` and the catalog caches, reads Postgres, and is answered with `X-Read-Consistency: fresh`. Cached answers never carry that header. The Platform Token Issuer (`token-issuer-system`, I-17 and I-8 only) relies on it.
 
 `/healthz` and `/readyz` (`registerInfraRoutes`) and the docs surface (`registerDocsRoutes`, gated by `DocsConfig.active()`) are registered **before** this chain, so a load-balancer probe with no headers still gets `200`. `/healthz` is liveness — it never inspects a dependency, and returns `503` only when a registered background loop (`RouterConfig.Liveness`: the platform-audit delivery runner's `Alive()`) is stalled; the audit runner is deliberately not in `/readyz`, since an Audit Log outage only grows the backlog; `/readyz` checks the app Postgres pool, the `sysPool` (BYPASSRLS, a separate physical connection so a credential rotation on that role alone is caught), Valkey, the outbox runner (`select` on its `Ready()` channel), and one heartbeat per wired SQS consumer (a consumer goroutine that exits marks itself dead), returning `503` on any failure except Valkey: the cache is advisory (CACHE-9), so a failing cache is only reported as `"cache":"degraded"` and the probe stays `200`. `RequireActiveTenant`/`RequireActiveMembership` bypass `iam-system` and `platform_operator` principals — those internal/operator control paths must be able to reach a `trial_expired`/`suspended` tenant to restore it.
 
@@ -577,7 +579,7 @@ sequenceDiagram
         DB -->>- TX: 3 rows
         TX ->>+ DB: (4) INSERT tenant_memberships (owner, status=active)
         DB -->>- TX: 1 row
-        TX ->>+ DB: (5) INSERT tenant_roles (owner, role_code=tenant_owner,<br/>granted_by = owner_user_id) — I1-3, TM-8, TR-8
+        TX ->>+ DB: (5) INSERT tenant_roles (owner, role_id=tenant_owner Catalog UUID,<br/>granted_by = owner_user_id) — I1-3, TM-8, TR-8
         DB -->>- TX: 1 row
         TX ->>+ OB: (6a) Enqueue TenantCreated {tenant_id, slug, plan, status} — key {tenant_id}/{tenant_id}
         OB -->>- TX: inserted
@@ -593,7 +595,7 @@ sequenceDiagram
     H -->>- Caller: 201 (created) / 200 (replay)
 
     Note over Router,SNS_M: Outbox runner publishes, RoutingPublisher routes by domain.TopicForEvent(type)
-    Router ->> SNS_T: TenantCreated, TrialStarted (Core's only two produced events on this topic, §7.3)
+    Router ->> SNS_T: TenantCreated, TrialStarted
     Router ->> SNS_M: TenantRoleGranted
 
     Note over EC: Backstop: RP's TenantIdentityProvisioned on tenant-orgm-q runs this same I-1 flow<br/>(ProvisioningService.TrialSignup) when no tenant row exists — the BFF's call never completed;<br/>a no-op when the row exists (ON CONFLICT (id) DO NOTHING; first writer wins). Core does not<br/>consume its own TenantCreated/TrialStarted (HLD §9.1.1 disjoint produce/consume sets).
@@ -702,7 +704,6 @@ flowchart TD
 
     subgraph declared["Declared but NOT populated — invalidated on write, never Get/Set (§6.1)"]
         d1["om:members:{tenant}:{limit} — P-4 list handler always reads Postgres directly"]
-        d2["om:roles:{tenant} — no read path checks this key"]
         d3["om:locale:{tenant} — I-9 reads through om:tenant instead; this key is vestigial"]
         d4["om:dept_members:{tenant}:{dept} — zero call sites anywhere, not even DEL"]
     end
@@ -804,7 +805,7 @@ erDiagram
         uuid tenant_id FK
         uuid user_id
         uuid tenant_membership_id FK "composite (id,tenant_id,user_id) -> tenant_memberships, TR-8"
-        tenant_role role_code "ENUM tenant_owner-tenant_admin-tender_admin, 'member' barred at DB level (TR-7)"
+        uuid role_id "Catalog role UUID, no local FK (ADR-0009)"
         uuid granted_by "granter's Keycloak sub, audit only"
         bigint record_version
         timestamptz created_at
@@ -838,7 +839,7 @@ erDiagram
         uuid tenant_id FK
         citext email "case-insensitive — one PII exception, cleared at acceptance"
         text full_name "second PII exception, cleared at acceptance"
-        tenant_role_array initial_tenant_roles "native ENUM array, not jsonb"
+        uuid_array initial_tenant_roles "Catalog role UUIDs"
         jsonb initial_dept_mappings "[{department_id, level}], applied on acceptance"
         uuid invited_by "inviting admin's Keycloak sub"
         uuid keycloak_user_id "set post-RP CreateInvitedUser, nullable until then"
@@ -948,7 +949,7 @@ sequenceDiagram
     loop every OUTBOX_POLL_INTERVAL
         Runner ->> OB: claim due batch (FOR UPDATE SKIP LOCKED + lease, OUTBOX_CLAIM_LEASE_DURATION)<br/>records of one ordering key publish one at a time, in enqueue order
         Runner ->>+ Router: PublishBatch(envelopes)
-        Note over Router: domain.TopicForEvent(env.Type) — event TYPE, not Envelope.Source.<br/>TenantCreated / TrialStarted → tenant lane, all 12 others → membership lane.<br/>Both lanes always publish, their failures merge into one *events.BatchError.
+        Note over Router: domain.TopicForEvent(env.Type) — event TYPE, not Envelope.Source.<br/>TenantCreated / TrialStarted / TenantSettingChanged → tenant lane, all 10 others → membership lane.<br/>Both lanes always publish, their failures merge into one *events.BatchError.
         Router ->>+ Pub: PublishBatch(lane envelopes)
         Note over Pub: GlueCodec.Encode — version UUID from an in-memory cache,<br/>resolved ONCE at startup via glue:GetSchemaByDefinition with this<br/>build's embedded schema (never "latest", no refresher, no per-event Glue call).<br/>Payload → [0x03][0x00][16-byte UUID] + JSON, base64 into data, dataschema = UUID.<br/>NoopCodec (plain JSON) when GLUE_REGISTRY_*_NAME is unset.
         Pub ->> SNS: Publish (MessageAttributes EventType, traceparent, …)
@@ -959,7 +960,7 @@ sequenceDiagram
             Runner ->> OB: attempts++ with backoff — after OUTBOX_MAX_ATTEMPTS (5) the record moves to outbox_dead_letters<br/>(platform_dlq_messages_total{operation=outbox_publish} pages, replay via Runner.ReprocessDeadLetters)
         end
     end
-    SNS ->> SQS: fan-out filtered by EventType (6 membership subscribers, 2 tenant)
+    SNS ->> SQS: fan-out filtered by EventType (see LLD §7.3.2)
     Note over SNS,SQS: Delivery is NOT ordered end to end (standard topics/queues, concurrent consumers) —<br/>consumers keep their own recency guards (EVT-14).
 
     Note over Q,DLQ: Phase 3 — This service's own inbound pipeline (per queue, outermost first)
@@ -1286,7 +1287,7 @@ Since this service has never been deployed, all schema history is in the single 
 
 - **Smoke** (`make test-smoke`, CI only, `.github/scripts/smoke-tests.sh`) — a Docker-image gate, not a functional test: image size ≤ 200 MB plus a startup-gate check on the CI-built image.
 
-Coverage is measured over `./internal/...` via `make cover-func`/`make cover`. `.github/scripts/coverage-gate.sh` defaults `COVERAGE_THRESHOLD` to **95%**, and `validate-test.yml` does not override it (unlike sibling `iam-realm-provisioner`, which pins its own gate to 80%) — the last `make test-ci` run (2026-10-03) reported **97.4%** merged statement coverage, above that gate. `TEST_INTERNAL_PKGS` in the Makefile must list every package under `internal/` and `pkg/` that has its own `_test.go` files (including `internal/adapter/inbound/sqspipeline`), or those tests never run.
+Coverage is measured over `./internal/...` via `make cover-func`/`make cover`. `.github/scripts/coverage-gate.sh` defaults `COVERAGE_THRESHOLD` to **95%**, and `validate-test.yml` does not override it (unlike sibling `iam-realm-provisioner`, which pins its own gate to 80%) — the last `make test-ci` run (2026-12-26) reported **99.9%** merged statement coverage, above that gate. `TEST_INTERNAL_PKGS` in the Makefile must list every package under `internal/` and `pkg/` that has its own `_test.go` files (including `internal/adapter/inbound/sqspipeline`), or those tests never run.
 
 ---
 
@@ -1357,7 +1358,7 @@ STRIDE analysis of `iam-org-membership`. Every row is grounded in a real mechani
 
 ## Developer tools
 
-Unlike Realm Provisioner (no REST contract to browse), this service exposes an interactive Swagger UI in addition to the AsyncAPI event catalog, since its public/internal/operator REST surface (39 endpoints) is large enough to benefit from one.
+Unlike Realm Provisioner (no REST contract to browse), this service exposes an interactive Swagger UI in addition to the AsyncAPI event catalog, since its public/internal/operator REST surface (52 endpoints) is large enough to benefit from one.
 
 | Handler | Route | Gating | Purpose |
 |---|---|---|---|
@@ -1398,7 +1399,7 @@ graph LR
         claude[".claude/CLAUDE.md + siblings\narchitecture.md · database-schema.md\napi-caching-events.md · request-flows.md · operations.md"]
         readme["README.md\nmental model · API/event overview · onboarding"]
         asyncapi_yaml["api/asyncapi.yaml\nAsyncAPI — iam.membership.events + iam.tenant.events"]
-        lld["docs/lld/iam-lld-org-membership-service.md\nLLD v2.78"]
+        lld["docs/lld/iam-lld-org-membership-service.md\nLLD v2.79"]
         obsdocs["docs/observability/\nmetric-registry.md (generated) · migration.md · runbooks.md"]
     end
 

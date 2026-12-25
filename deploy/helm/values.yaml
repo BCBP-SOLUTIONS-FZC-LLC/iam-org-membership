@@ -574,6 +574,30 @@ ingestionCaller:
   podSelector:
     app.kubernetes.io/name: llm-ingestion-workers-erase
 
+# Platform token issuer (platform-token-issuer namespace, LLD rev 2.79) — two
+# reads: I-17 GET /api/v1/internal/tenants/:id/plan-context (tenant status) and
+# I-8 GET /api/v1/internal/users/:id/memberships (membership and roles), as the
+# token-issuer-system principal (x-tenant-roles: token-issuer-system, x-user-id
+# 00000000-0000-0000-0000-0000000000b2), with Cache-Control: no-cache for a
+# fresh read. Admitted per pod and per ServiceAccount, never per namespace:
+#   - NetworkPolicy: only pods matching podSelector, API port. podSelector is
+#     required — an empty selector would admit the whole namespace (the
+#     issuer's relay and jobs included), so the chart fails instead.
+#   - Istio AuthorizationPolicy (commercialCallers.istio.enabled): the
+#     platform-token-issuer ServiceAccount's SPIFFE principal, GET
+#     */plan-context and */memberships only.
+#   - App layer: tokenIssuerSystemAllowedRoutes (I-17 and I-8 only).
+# Off in every environment: the issuer is not deployed (its ADR-0010 is
+# Proposed). Enable per environment once Security and IAM have approved it.
+tokenIssuerCaller:
+  enabled: false
+  namespace: platform-token-issuer
+  serviceAccountName: platform-token-issuer
+  namespaceSelector:
+    kubernetes.io/metadata.name: platform-token-issuer
+  podSelector:
+    app.kubernetes.io/name: platform-token-issuer
+
 # Signup BFF (Signup BFF decision BFF-1 / C-5) — the one public-facing caller
 # of an internal route. It calls only I-1 (POST /api/v1/internal/tenants) —
 # plus PUB-1 (GET /api/v1/public/tenants/resolve) server-side, as the slug

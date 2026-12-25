@@ -4,7 +4,7 @@ The Org & Membership (Core) Service — the **organizational/business system of 
 
 **Repository:** `github.com/BCBP-SOLUTIONS-FZC-LLC/iam-org-membership`
 **Module:** Go 1.26.10 (toolchain go1.27.5) · private module · deployed as three binaries from one image (`cmd/server`, `cmd/reconciler`, `cmd/migrate`)
-**Design:** Refines the IAM HLD (`IAM HLD v1.41`, §5.6); LLD **v2.75** (`docs/lld/iam-lld-org-membership-service.md`) — where LLD and HLD disagree, HLD is authoritative. This repo is post-decomposition: departments/plans catalog ownership moved to Catalog / Admin Config Service, SAML group→dept/role mapping moved to Group Mapping / JIT Config Service, tender ACL overlays moved to Tender ACL Service, and delegation grants + OOO coordination moved to Delegation Service (ADR-0007 + ADR-0008) — this repo is what's left after all four extractions.
+**Design:** Refines the IAM HLD (`IAM HLD v1.41`, §5.6); LLD **v2.79** (`docs/lld/iam-lld-org-membership-service.md`) — where LLD and HLD disagree, HLD is authoritative. This repo is post-decomposition: departments/plans catalog ownership moved to Catalog / Admin Config Service, SAML group→dept/role mapping moved to Group Mapping / JIT Config Service, tender ACL overlays moved to Tender ACL Service, and delegation grants + OOO coordination moved to Delegation Service (ADR-0007 + ADR-0008) — this repo is what's left after all four extractions.
 
 ---
 
@@ -21,7 +21,7 @@ The Org & Membership (Core) Service — the **organizational/business system of 
 | `tenants.plan`/`tenants.feature_flags` — per-tenant delta only; effective set = `planDefaults(plan) ∪ feature_flags` at read time | Delegation record/lifecycle/policy/events `delegations` (Delegation Service) |
 | — | Realm/Keycloak Admin API mutations (Realm Provisioner — this service **never** calls Keycloak) |
 | — | Workflow template authoring or `assignee_overrides` state (Workflow Service — we validate + emit, never persist) |
-| — | Audit records (Audit Log Service — subscribes to `membership-audit-q` with no filter, the only real audit mechanism in this codebase) |
+| — | Audit records (Audit Log Service — subscribes to `membership-audit-q` with no filter; this service also sends AL-5 entries through the platform-audit outbox) |
 | — | Metered resource consumption / quota enforcement (Usage & Metering) |
 
 Realm Provisioner owns Keycloak realm/user/IdP administration and calls this service over the mesh (I-1/I-2) or polls it (I-16); this service owns the organizational/business model and never holds a Keycloak admin credential of any kind.
@@ -45,7 +45,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 
 ## API overview
 
-**50 active endpoints** across four route prefixes (`/api/v1/*` — including the caller-self `/api/v1/me/*` — `/api/v1/internal/*`, `/api/v1/operator/*`, `/api/v1/public/*`). Source of truth: `internal/adapter/inbound/http/router.go`; the generated REST contract is `docs/swagger/swagger.yaml` (`make swag`), not hand-authored. Retired route IDs (below) are fully unregistered — not `410 Gone` — and never reused.
+**52 active endpoints** across four route prefixes (`/api/v1/*` — including the caller-self `/api/v1/me/*` — `/api/v1/internal/*`, `/api/v1/operator/*`, `/api/v1/public/*`). Source of truth: `internal/adapter/inbound/http/router.go`; the generated REST contract is `docs/swagger/swagger.yaml` (`make swag`), not hand-authored. Retired route IDs (below) are fully unregistered — not `410 Gone` — and never reused.
 
 **Middleware chain:** a 1 MB body cap, then `gincommon.ObservabilityMiddlewares` (`PanicRecovery → RequestID → Tracing → CorrelationHeaders → Metrics → Logging → Timeout`) and `NormalizeAuthErrors` (adds this service's `code` — `missing_identity_headers`/`ambiguous_identity_headers`/`invalid_request_context` — to gincommon's own 401/400 bodies) on every route; the protected `/api/v1` group adds `gincommon.ProtectedMiddlewares` (`RequireAuth → ContextMiddleware`) → `GUCBridgeMiddleware` (binds `app.tenant_id` transaction-locally, RLS-6) → `RequireJSONContentType`. The service trusts gateway-injected headers (`x-user-id`, `x-tenant-id`, `x-tenant-roles`) under mesh mTLS — no JWT parsing.
 
@@ -79,7 +79,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 
 *Retired, never reused:* P-14/15/16/17/29 (group-mapping admin CRUD → Group Mapping Service), P-18/19/20/32/33 (delegation → Delegation Service), P-21/22/23 (tender ACL → Tender ACL Service).
 
-### Internal routes (19) — `/api/v1/internal/*`, mesh-mTLS + NetworkPolicy only
+### Internal routes (22) — `/api/v1/internal/*`, mesh-mTLS + NetworkPolicy only
 
 | # | Method & Path | Caller | Purpose |
 |---|---|---|---|
@@ -88,7 +88,7 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 | I-3 | `POST /tenants/:id/members` | Event Consumer | Add membership from Keycloak `REGISTER` — also the invitation-acceptance path |
 | I-4 | `PATCH /tenants/:id/members/:user_id` | Event Consumer | Update membership status from a Keycloak lifecycle event |
 | I-5 | `DELETE /tenants/:id/members/:user_id` | Event Consumer | Soft-delete on Keycloak `USER_DELETE` — not delegate-impact gated, never refused (DEC-1, TM-12) |
-| I-8 | `GET /users/:id/memberships` | **AuthZ Enrichment (hot path)**; LLM Workers as `llm-system` (I-8 only, LLD rev 2.69) | Full membership context for header injection — four-table join |
+| I-8 | `GET /users/:id/memberships` | **AuthZ Enrichment (hot path)**; LLM Workers as `llm-system` (I-8 only, LLD rev 2.69) | Full membership context for header injection — four-table join; Platform Token Issuer reads it too; `Cache-Control: no-cache` gives a fresh read (LLD rev 2.79) |
 | I-9 | `GET /tenants/:id/locale` | LLM Service; Notification router (`notification-system`) | Tenant default locale for prompt assembly |
 | I-10 | `POST /tenants/:id/dept-memberships` | Event Consumer | SAML group assertion → dept memberships + additive tenant-role grants |
 | I-11 | `GET /tenants/:id/seat-usage` | Billing | Same handler as P-27; pre-check before seat reduction |
@@ -96,9 +96,12 @@ This is enforced structurally: `internal/core/service` depends only on `internal
 | I-14 | `GET /tenants/:id/mfa-freshness` | AuthZ Enrichment | Authoritative read for the Approver step-up gate |
 | I-15 | `GET /tenants/:id/members/:user_id/exists` | Tender ACL Service, Delegation Service (×2) | Grant-time membership-existence check, replaces a composite FK lost across the DB split |
 | I-16 | `GET /subscription-lapses` | Realm Provisioner (RP-C3 lapse sweep) | Cross-tenant bulk read of tenants past their cancellation grace period; capped at LIMIT 1000 per poll (safety cap) |
-| I-17 | `GET /tenants/:id/plan-context` | Entitlements Service | Tenant plan context — `{plan, status, licensed_seats, feature_flags, residency_mode, record_version}` + `trial_ends_at` (trial only, omitted otherwise) from `om:tenant` cache; `feature_flags[]` is the per-tenant O-4 override delta, merged by commercial-entitlements with plan baseline for the effective set (CD-13) |
-| I-18 | `GET /tenants/:id/plan-change-check?target_plan=` | Billing Service | Pre-flight check for a plan change — `{allowed, blockers[]}`, current blocker: `sso_configured` (CD-20) |
+| I-17 | `GET /tenants/:id/plan-context` | Entitlements Service; Notification router (`notification-system`); LLM Ingestion (`ingestion-system`); Platform Token Issuer (`token-issuer-system`) | Tenant plan context — `{slug, display_name, logo_key, branding_enabled, plan, status, licensed_seats, feature_flags, residency_mode, record_version}` + `trial_ends_at` (trial only, omitted otherwise) from `om:tenant` cache; `feature_flags[]` is the per-tenant O-4 override delta, merged by commercial-entitlements with plan baseline for the effective set (CD-13); `Cache-Control: no-cache` reads the database and answers `X-Read-Consistency: fresh` (LLD rev 2.79) |
+| I-18 | `GET /tenants/:id/plan-change-check?target_plan=` | Billing Service | Pre-flight check for a plan change — `{allowed, blockers[]}`, current blocker: `sso_idp_configured` (CD-20) |
 | I-19 | `GET /tenants/:id/members/:user_id/eligibility?department_id=&required_level=` | Workflow Services | Assignee eligibility — `{eligible, reason, role_level}`; active member, department active, level ≥ required (preparator < reviewer < approver); uncached |
+| I-22 | `GET /tenants/:id/owner-contact` | Tender Service (`iam-system`) | user_ids of the active `tenant_owner` holders |
+| I-23 | `PUT /tenants/:id/automation-principal` | Realm Provisioner (`iam-system`) | Stores the tenant's platform-automation sub, so I-8 answers `is_automation_principal:true` |
+| — | `GET /tenants/:id/roles/:role_id/members` | Notification router, Tender Service | Holders of a Catalog role |
 | I-21 | `GET /api/v1/internal/tenants/:id/members?role_id=<uuid>&department_id=&status=active&cursor=&limit=` | Notification Router (`notification-system`, LLD rev 2.74) | Active member `user_id`s by tenant role (`tenant_owner`/`tenant_admin`/`tender_admin`) or department, or all; at most one filter (both → 400); `{items:[{user_id}], next_cursor?}`; cached 60 s as the whole roster (`om:roster:{tenant}`) |
 | I-20 | `GET /api/v1/internal/tenants/:id/departments` | Tender Service | List **active** departments for a tenant — service-to-service department-name lookup for workflow node assignment (Tender HLD §14.1). Active-only filter applied server-side; uncached; path `:id` bound as the RLS tenant via `BindPathTenant`. `iam-system` only. Metric: `iam_org_membership_department_list_total{result}`. |
 | CR-4 | `POST /trial-eligibility` | Signup BFF | Pre-signup email-hash gate — checks whether the HMAC-SHA256 hex of the owner's lower-cased email has already been used for a trial (`trial_signup_ledger`). `200` eligible; `409 TRIAL_ALREADY_USED` already used. No path tenant (pre-tenant). |
@@ -169,7 +172,7 @@ Clean Architecture — dependencies point inward; outer layers never import inne
 iam-org-membership/
 ├── cmd/
 │   ├── server/                        # HTTP composition root: pool+GUC wiring, migrate-at-startup unless RUN_MIGRATIONS=false, outbox runner, platform-audit outbox runner (sysPool), 3 SQS consumers (tenant-orgm-q/billing-orgm-q/catalog-orgm-q), 5 metric-exporter goroutines (exporters.go — 4 gauges + iam_rls_violations_total counter); wiring.go holds the topic-publisher/codec/SQS-consumer builder helpers factored out of main.go
-│   ├── reconciler/                    # Single binary, --job=<name>; jobs/ holds the 8 CronJob entry points
+│   ├── reconciler/                    # Single binary, --job=<name>; jobs/ holds the 8 CronJob entry points and the one-time dept-seed-backfill
 │   └── migrate/                       # One-shot schema migration (postgres.MigrateSchema: platform-events outbox schema, then domain migrations) — the Helm pre-install/pre-upgrade hook Job
 ├── internal/
 │   ├── core/
@@ -182,12 +185,12 @@ iam-org-membership/
 │       │   ├── consumer/              # 3 SQS consumers: tenant-orgm-q, billing-orgm-q (EVT-14/15/16 guards), catalog-orgm-q (DepartmentCatalogChanged / PlanCatalogChanged — cache invalidation, CACHE-11); dedup.go (processOnce/ackUnknown over port.Inbox)
 │       │   └── sqspipeline/           # Inbound pipeline every queue runs: NewConsumer/EnvForQueue (consumer.go), RequireDLQ + routeRejectsToDLQ (dlq.go), consumed-schema Validator + Handler (inbound_schema.go)
 │       └── outbound/
-│           ├── postgres/              # Repository impls (incl. InboxRepository, ReconcilerStore, GaugeRepository, TrialSignupLedgerRepository), MigrateSchema + migrations/ (000000_initial_schema — consolidated, single source of truth)
+│           ├── postgres/              # Repository impls (incl. InboxRepository, ReconcilerStore, GaugeRepository, TrialSignupLedgerRepository), MigrateSchema + migrations/ (000000_initial_schema consolidated base + 000011–000015)
 │           ├── valkey/                # Cache adapter (go-redis/v9) — advisory only
 │           ├── eventbus/              # RoutingPublisher (two topics) + outbox runner + embedded event schemas
 │           ├── workflow/               # Workflow Service HTTP client (§8.8 delegate-impact)
 │           ├── realmprovisioner/       # Realm Provisioner HTTP client — CreateInvitedUser/DeleteUser/PatchRealmConfig/RevokeUserSessions/ResetMFA
-│           ├── catalogadmin/           # Catalog Service HTTP client — departments/plans (NOT fail-open)
+│           ├── catalogadmin/           # Catalog Service HTTP client — departments/plans/roles (NOT fail-open)
 │           ├── groupmappingclient/     # Group Mapping Service HTTP client — I-10 JIT resolution (fails open)
 │           ├── delegationcheck/        # Delegation Service HTTP client — §8.8.4 dept-scope precision lookup (fails open)
 │           ├── tokenservice/           # Token Service HTTP client — AUTH-9/IB-3 service-account-not-grantable check (fails open)
@@ -197,15 +200,15 @@ iam-org-membership/
 │           └── metrics/                # registry.go (Tier-1/Tier-2 shared collectors from the Platform Observability Registry) + business.go (Tier-3 iam_org_membership_* collectors)
 ├── pkg/requestctx/                    # Typed RequestContext{UserID, TenantID, Roles, ClientIP, UserAgent}
 ├── api/
-│   └── asyncapi.yaml                  # AsyncAPI — iam.membership.events (12) + iam.tenant.events (2)
+│   └── asyncapi.yaml                  # AsyncAPI — iam.membership.events (10) + iam.tenant.events (3)
 ├── docs/
-│   ├── lld/                           # LLD v2.75 — §16 open-question register, §17 error taxonomy
+│   ├── lld/                           # LLD v2.79 — §16 open-question register, §17 error taxonomy
 │   ├── swagger/                       # Generated REST contract (make swag) — not hand-authored
 │   ├── architecture/                  # Standalone Mermaid diagrams
 │   ├── observability/                 # Observability standard implementation, generated metric-registry.md, migration.md, runbooks.md
 │   └── runbook-*.md                   # schema-registry, outbox-dead-letter, i8-latency, rls-cross-tenant operator runbooks
 ├── deploy/                            # Helm chart (incl. migrate-job.yaml hook), monitoring alerts/SLO rules/dashboards, IAM policy
-├── scripts/                           # init-floci.sh, init-db.sql, merge_coverage.py, swagger patcher
+├── scripts/                           # init-floci.sh, init-db.sql, init-dep-dbs.sh, init-peer-dbs.sh, init-peer-aws.sh, merge_coverage.py, swagger patcher
 ├── .githooks/pre-commit                # tidy + fmt-check + vet + lint; installed via `make setup`
 └── test/                              # test/unit (black-box), test/postgres (RLS + service integration), test/integration (SNS/SQS), test/e2e, test/dbseed
 ```
@@ -232,7 +235,7 @@ Plus **RLS-6**, CI-enforced by grep: every write to `app.tenant_id` must be `SET
 |---|---|---|
 | **Primary store** | PostgreSQL 19, database `org_membership` on shared RDS (Multi-AZ, PgBouncer transaction pooling) | 10 tables, `FORCE ROW LEVEL SECURITY` on all 8 tenant-scoped tables (and on platform-audit's library-owned `pending_audit_entries`); GUC `app.tenant_id` bound transaction-locally |
 | **Cache** | Valkey (Redis-compatible) via `go-redis/v9` | Advisory-only (CACHE-2/9) — a miss or outage falls through to Postgres, never a hard failure |
-| **Events (outbound)** | AWS SNS + transactional outbox (`platform-events`) | Two topics via `RoutingPublisher`: `iam.membership.events` (12 event types) and `iam.tenant.events` (2 — `TenantCreated`/`TrialStarted`) |
+| **Events (outbound)** | AWS SNS + transactional outbox (`platform-events`) | Two topics via `RoutingPublisher`: `iam.membership.events` (10 event types) and `iam.tenant.events` (3 — `TenantCreated`/`TrialStarted`/`TenantSettingChanged`) |
 | **Events (inbound)** | AWS SQS, 3 queues | `tenant-orgm-q`, `billing-orgm-q`, `catalog-orgm-q` (cache invalidation only), each with its own `-dlq`; Glue header stripped by `events.GlueDecodeCodec`, payload validated against the embedded consumed schema, permanent rejects sent straight to the DLQ; EVT-14 recency guard + EVT-15 future-time clamp + EVT-16 tenant-state relay |
 | **Schema registry** | AWS Glue, one registry per topic (SCHEMA-7) | `iam-membership-events`, `iam-tenant-events`; governed by `platform-schemagov`. Version UUIDs resolved once at startup by definition (`GetSchemaByDefinition`) — no per-event Glue call, no refresher |
 
@@ -261,7 +264,7 @@ Every caller must run on the internal service mesh (mTLS + NetworkPolicy) for `/
 |---|---|---|
 | RP → this | `POST /tenants` (I-1), `PATCH /tenants/:id` (I-2) | Tenant provisioning / realm-id set |
 | this → RP | `CreateInvitedUser`, `DeleteUser`, `PatchRealmConfig`, `RevokeUserSessions`, `ResetMFA` | Fail-closed on invite/MFA-reset; fail-open + durable reconcile on config/session |
-| RP → events → this | `TenantRealmReady`, `TenantConverted`, `TenantSuspended`, `TenantOffboarded`, `TrialExpired`, `TrialReactivated`, `TenantReactivated` on `iam.tenant.events` (`tenant-orgm-q`) | RP is the sole producer on this topic besides this service's own `TenantCreated`/`TrialStarted` |
+| RP → events → this | `TenantRealmReady`, `TenantConverted`, `TenantSuspended`, `TenantOffboarded`, `TrialExpired`, `TrialReactivated`, `TenantReactivated` on `iam.tenant.events` (`tenant-orgm-q`) | RP is the sole producer on this topic besides this service's own `TenantCreated`/`TrialStarted`/`TenantSettingChanged` |
 | this → events → RP | `TrialStarted{tenant_id, plan, trial_ends_at}` on `iam.tenant.events` | RP seeds its own local trial-expiry sweep off this — no polling either direction |
 | RP → this | `GET /subscription-lapses` (I-16) | RP's subscription-lapse sweep (RP-C3) polls this instead of tracking `cancelled_at` itself — deliberately pull, not push, since a cancellation is reversible (`TenantReactivated`) in a way trial-expiry never is |
 
@@ -271,7 +274,7 @@ Billing produces on `billing-orgm-q`: `TenantSeatsChanged`, `TenantPlanChanged`,
 
 ### 4. AuthZ Enrichment — the hot path
 
-`GET /internal/users/:id/memberships` (I-8), SLO 15 ms cache hit / 30 ms miss. Returns the full membership projection: status, plan, `subscription_status`, derived `read_only`, elevated + derived-`member` roles, department memberships with role levels, and the effective feature-flag list. Cached under `om:memberships:{tenant}:{user}` with 300 s ± 30 s jitter; evicted on every write via the `membership-authz-q` SQS subscription to this service's own outbox events.
+`GET /internal/users/:id/memberships` (I-8), SLO 15 ms cache hit / 30 ms miss. Returns the full membership projection: status, plan, `subscription_status`, derived `read_only`, elevated + derived-`member` roles, department memberships with role levels, and the effective feature-flag list. Cached under `om:memberships:{tenant}:{user}` with 300 s ± 30 s jitter; and deleted by this service after each committing write.
 
 ### 5. Workflow Service
 
@@ -283,7 +286,7 @@ Both extracted services lost a composite FK into `tenant_memberships` across the
 
 ### 7. Subscribing to SNS events
 
-This service publishes to two topics via a transactional outbox — 10 events on `iam.membership.events`, 2 on `iam.tenant.events`.
+This service publishes to two topics via a transactional outbox — 10 events on `iam.membership.events`, 3 on `iam.tenant.events`.
 
 | Event | Topic | Trigger |
 |---|---|---|
@@ -294,7 +297,7 @@ This service publishes to two topics via a transactional outbox — 10 events on
 | `MFAReset` | membership | P-34 — sole audit record for an MFA reset, consumed by Audit Log's catch-all |
 | `TenantStateChanged` | membership | Relay of a consumed lifecycle event that actually changed `status`/`plan` — lets Workflow subscribe to one topic instead of three |
 | `TenantMembershipsPurged` | membership | Tenant offboarding — Delegation/Tender-ACL/Group-Mapping run their own cascade-deletes |
-| `TenantCreated` / `TrialStarted` | tenant | The only two events this service produces on `iam.tenant.events` |
+| `TenantCreated` / `TrialStarted` / `TenantSettingChanged` | tenant | The only three events this service produces on `iam.tenant.events` |
 
 **Wire format:** when a Glue registry is configured, `data` is a base64 string of `[0x03][0x00][16-byte schema version UUID]` + the JSON payload, and `dataschema` holds that UUID — wire a decoder (`events.WithConsumerCodec`; stripping the 18-byte header suffices, no registry lookup needed). The UUID is the version matching the publishing build's embedded schema, so it changes only when a build with a new schema is deployed.
 
@@ -306,7 +309,7 @@ Every non-2xx response is the flat envelope shown above. See `docs/lld/iam-lld-o
 
 ### 9. Rate limits
 
-No generic per-caller/per-endpoint rate limiter exists in `internal/adapter/inbound/http/` — inbound throttling, if any, is the gateway's concern. The only request-level throttling in this codebase is invite-specific business logic: PI-11 (per-email cooldown) and PI-12 (per-tenant hourly ceiling), both pre-flight-checked before P-6 ever calls Realm Provisioner.
+No generic per-caller/per-endpoint rate limiter exists in `internal/adapter/inbound/http/` — inbound throttling, if any, is the gateway's concern. The only request-level throttling in this codebase is invite-specific business logic: PI-11 (per-email cooldown) and PI-12 (per-tenant hourly ceiling) and the per-actor invite ceiling, all pre-flight-checked before P-6 ever calls Realm Provisioner.
 
 ### 10. Background reconcilers you may observe
 
@@ -361,7 +364,7 @@ A Postgres volume created before LLD rev 2.46 still has `org_membership_app` as 
 | `make metrics-lint` | platform-gincommon's `metricslint` on a real `/metrics` scrape plus the alert/dashboard references (the same script CI runs) |
 | `make helm-access-check` | CD-19 access matrix: renders the chart with the staging and prod values and asserts, by parsing the YAML, which routes each cross-namespace caller (Billing, Entitlements, Signup BFF, `workflow-app`) can reach in the Istio AuthorizationPolicy and that `billing`/`commercial`/`bff` are admitted only per pod in the NetworkPolicy; also pins PUB-1's edge resources (`ingress.publicResolve`: Exact GET route, non-merging SecurityPolicy, per-IP rate limit) (`test/helm/`, needs `helm`; CI runs it after `helm-check.sh`) |
 | `make mod-verify` | `go mod verify` |
-| `make vuln-check` | `govulncheck ./internal/...` |
+| `make vuln-check` | `govulncheck ./internal/... ./pkg/...` |
 | `make trivy` | Build the image and Trivy-scan it like CI (CRITICAL/HIGH/UNKNOWN, fixed only; `.trivyignore` applies); `GO_PRIVATE_TOKEN` or `gh auth token` supplies the build secret. The pre-push hook runs it; skip once with `SKIP_TRIVY=1 git push` or `--no-verify` |
 | `make test` | Unit + postgres + integration in parallel (Docker required; e2e is separate) |
 | `make test-ci` | Same, with `-race` + merged coverage (used in CI) |
@@ -372,11 +375,10 @@ A Postgres volume created before LLD rev 2.46 still has `org_membership_app` as 
 | `make test-smoke` | CI-only Docker image gate — size ≤200MB + startup check, not a functional test |
 | `make race` | All three suites with `-race`, no coverage merge |
 | `make run` | Run the server locally (sources `.env`, kills port 8080 first; migrates at startup since `RUN_MIGRATIONS` is unset) |
-| `make mock-servers` | Local mock Workflow (:8082) / Realm Provisioner (:8083) / Catalog Admin (:8084) for manual testing (`MOCK_ARGS="-workflow-active 2"` makes P-8 return 409) |
 | `make build` | Compile all three binaries to `bin/` (`iam-org-membership`, `reconciler`, `migrate`) and check `./internal/...`/`./pkg/...` compile |
 | `make cover` / `make cover-func` | Coverage HTML report / per-function summary |
 | `make ci` | `tidy` + `fmt-check` + `vet` + `lint` + `arch-lint` + `test-ci` + `build` |
-| `make docker-up` / `make docker-down` | Start/stop PostgreSQL + PgBouncer + Valkey + floci |
+| `make docker-up` / `make docker-down` | Start/stop PostgreSQL + PgBouncer + Valkey + floci + floci-ui |
 | `make extract-schemas` / `make schema-validate` / `make schema-diff` / `make schema-register` / `make schema-prune` | `platform-schemagov:0.4` image workflows: extract from `api/asyncapi.yaml`, validate, diff two schema versions, register to both Glue registries, dry-run orphan scan |
 | `make schema-verify` | Pre-deploy check: every produced schema's definition is registered and `AVAILABLE` in its Glue registry — the same lookup the pod runs at startup |
 | `make swag` / `make swag-check` | Regenerate / verify freshness of the Swagger REST contract |
@@ -457,7 +459,7 @@ Inbound, each of this service's own queues runs: envelope parse → `events.Glue
 make docker-up
 ```
 
-`scripts/init-floci.sh` runs automatically and provisions the two SNS topics, the inbound `tenant-orgm-q`/`billing-orgm-q` queues, and both Glue registries + all 14 schemas — floci includes Glue Schema Registry in its free tier, so `GLUE_REGISTRY_*_NAME` is set by default in `.env-example` and the real Glue wire-format codec runs locally instead of falling back to `NoopCodec`.
+`scripts/init-floci.sh` runs automatically and provisions 6 SNS topics, 15 queues (each with a DLQ), 15 subscriptions, and both Glue registries with 13 schemas — floci includes Glue Schema Registry in its free tier, so `GLUE_REGISTRY_*_NAME` is set by default in `.env-example` and the real Glue wire-format codec runs locally instead of falling back to `NoopCodec`.
 
 ### Step 2 — Verify SNS/SQS/Glue exist
 
@@ -471,7 +473,7 @@ docker compose exec floci aws --region ap-south-1 glue list-schemas --registry-i
 
 `make docker-up` also starts **floci-ui**, a web console for floci, at **http://localhost:4500**. It's a faster way to confirm an event landed on the right queue than shelling into the CLI each time:
 
-1. Open **http://localhost:4500** → sidebar → **Integration → SQS**. You'll see all 20 queues `init-floci.sh` provisioned (`membership-audit-q`, `membership-workflow-q`, `tenant-orgm-q`, ...), each with a **Messages** column.
+1. Open **http://localhost:4500** → sidebar → **Integration → SQS**. You'll see all 30 queues `init-floci.sh` provisioned (`membership-audit-q`, `membership-workflow-q`, `tenant-orgm-q`, ...), each with a **Messages** column.
 2. Trigger an event — either exercise a real endpoint (`make run` + a P-* call, per Step 3 below) or publish one directly to skip the app entirely:
    ```bash
    docker compose exec floci aws --region ap-south-1 sns publish \
@@ -520,10 +522,10 @@ Swap `membership-workflow-q` for whichever queue you're inspecting; see `test.md
 floci-ui has no SNS adapter (see Step 2b above), so the topic → queue fan-out wiring itself — which queues are subscribed to which topic, and their filter policies (LLD §7.3.2) — is CLI-only:
 
 ```bash
-# All 10 subscriptions across both topics
+# All 15 subscriptions
 docker compose exec floci aws --region ap-south-1 sns list-subscriptions
 
-# Just iam-membership-events' 6 fan-out queues
+# Just iam-membership-events' 8 fan-out queues
 docker compose exec floci aws --region ap-south-1 sns list-subscriptions-by-topic \
   --topic-arn arn:aws:sns:ap-south-1:000000000000:iam-membership-events \
   --query 'Subscriptions[].{Queue:Endpoint,Arn:SubscriptionArn}' --output table
@@ -573,7 +575,7 @@ docker compose exec postgres psql -U org_membership_app -d org_membership -c \
 
 ### Coverage
 
-`.github/scripts/coverage-gate.sh` reads `go tool cover -func=coverage.out`'s total and fails below `COVERAGE_THRESHOLD` (default **95%**, not overridden in this repo's `validate-test.yml`). Coverage is measured over `./internal/...` and `./pkg/...` (`COVER_PKG_LIST` in the Makefile), merged across the unit/postgres/integration suites via `scripts/merge_coverage.py` (max-count strategy). The last `make test-ci` run reported a merged total of **97.4%** (2026-10-03), above the enforced floor; the earlier 99.1% figure (2026-09-20) predates this branch's observability and inbound-pipeline changes. Residual uncovered statements are mostly defensive branches (e.g. a `json.Marshal` error path on an always-marshalable struct) that are impractical to exercise without contriving unrealistic inputs.
+`.github/scripts/coverage-gate.sh` reads `go tool cover -func=coverage.out`'s total and fails below `COVERAGE_THRESHOLD` (default **95%**, not overridden in this repo's `validate-test.yml`). Coverage is measured over `./internal/...` and `./pkg/...` (`COVER_PKG_LIST` in the Makefile), merged across the unit/postgres/integration suites via `scripts/merge_coverage.py` (max-count strategy). The last `make test-ci` run reported a merged total of **99.9%** (2026-12-26), above the enforced floor. Residual uncovered statements are mostly defensive branches (e.g. a `json.Marshal` error path on an always-marshalable struct) that are impractical to exercise without contriving unrealistic inputs.
 
 ---
 
@@ -699,7 +701,7 @@ Go-live checklist (per environment):
 | `reconciler` | `/reconciler` | One-shot reconciler (`cmd/reconciler`), dispatched via `--job=<name>` by the 8 K8s CronJobs; pushes each run's metrics to `PROMETHEUS_PUSHGATEWAY_URL`, grouped by `cronjob` |
 | `migrate` | `/migrate` | One-shot schema migration (`cmd/migrate` → `postgres.MigrateSchema`: platform-events' `outbox.ApplySchema`, then the domain migrations); exits 0 on success or "already up to date", 1 on failure, with operator hints for a dirty migration or a version missing from the build |
 
-Three-stage `Dockerfile`, every base image pinned to a SHA digest: a `golang:1.26.11-alpine` builder; a `debian:bookworm-slim` `certs` stage, whose patched CA bundle (ca-certificates deb12u2, DLA-4845-1) replaces distroless's until distroless ships it; and the `gcr.io/distroless/static-debian12:nonroot` runtime (no shell, non-root, UID 65532), into which only the three compiled binaries and that CA bundle are copied. `EXPOSE 8080 9090`.
+Three-stage `Dockerfile`, every base image pinned to a SHA digest: a `golang:1.27.5-alpine` builder; a `debian:bookworm-slim` `certs` stage, whose patched CA bundle (ca-certificates deb12u2, DLA-4845-1) replaces distroless's until distroless ships it; and the `gcr.io/distroless/static-debian12:nonroot` runtime (no shell, non-root, UID 65532), into which only the three compiled binaries and that CA bundle are copied. `EXPOSE 8080 9090`.
 
 ### Helm chart
 
@@ -707,16 +709,17 @@ Three-stage `Dockerfile`, every base image pinned to a SHA digest: a `golang:1.2
 
 ### Migration safety
 
-Since this service has never been deployed, all schema history is consolidated into a single `000000_initial_schema` migration (`internal/adapter/outbound/postgres/migrations/`). It includes every table, constraint, index, trigger, RLS policy, and grant — from the original decomposition squash (ADR-0007/ADR-0008) through the final pre-deployment additions (CD-37 residency_mode, CD-50 pending_tenant_events, CR-4 trial_signup_ledger, MIG-10 migrator grants, MIG-8 audit_outbox RLS, MIG-11 sequence grants, BL-OQ-2 seats_last_event_at). New schema changes append numbered migrations after `000000`: `000011_plan_last_event_at` (`tenants.plan_last_event_at`, EVT-14 plan watermark, LLD rev 2.62) and `000012_trial_plan` (`tenants.trial_plan`, the plan restored by a conversion revert, LLD rev 2.65). platform-events' own outbox schema (`outbox_events`, `outbox_dead_letters`) is applied by `outbox.ApplySchema`, then platform-audit's (`pending_audit_entries`, tracked in `platform_audit_schema_migrations`) by `auditoutbox.ApplySchema`, before them.
+Since this service has never been deployed, all schema history is consolidated into a single `000000_initial_schema` migration (`internal/adapter/outbound/postgres/migrations/`). It includes every table, constraint, index, trigger, RLS policy, and grant — from the original decomposition squash (ADR-0007/ADR-0008) through the final pre-deployment additions (CD-37 residency_mode, CD-50 pending_tenant_events, CR-4 trial_signup_ledger, MIG-10 migrator grants, MIG-8 audit_outbox RLS, MIG-11 sequence grants, BL-OQ-2 seats_last_event_at). New schema changes append numbered migrations after `000000`: `000011_plan_last_event_at` (`tenants.plan_last_event_at`, EVT-14 plan watermark, LLD rev 2.62) and `000012_trial_plan` (`tenants.trial_plan`, the plan restored by a conversion revert, LLD rev 2.65), `000013_tenant_logo_key`, `000014_automation_principal_id` and `000015_tenant_roles_role_id`. platform-events' own outbox schema (`outbox_events`, `outbox_dead_letters`) is applied by `outbox.ApplySchema`, then platform-audit's (`pending_audit_entries`, tracked in `platform_audit_schema_migrations`) by `auditoutbox.ApplySchema`, before them.
 
 ---
 
 ## CI
 
-Nine workflow files:
+Ten workflow files:
 
 - **`ci.yml`** — orchestrator. Runs `validate-test.yml` and `validate-quality.yml` in parallel with `build-image` (Hadolint → Buildx cached build → Trivy CVE scan → smoke tests). On push to `main`: builds+pushes to GHCR with provenance+SBOM.
 - **`validate-test.yml`** (reusable) — `make test-ci` (unit + postgres/RLS + integration, `-race`, merged coverage) → coverage threshold gate (**95%**) → `make test-e2e` (real HTTP router via `httptest`, no coverage/`-race`) → `go-arch-lint` → Swagger staleness check → event-schema sync check (`schema-gov extract --check`, with schema-gov v0.4.0 installed from source; the known `mfareset.json` drift is the one tolerated exception).
+- **`validate-dependencies.yml`** (reusable) — OWASP Dependency-Check, blocking at CVSS 7.0; needs the `NVD_API_KEY` secret. A second opinion beside govulncheck and Trivy.
 - **`validate-quality.yml`** (reusable) — `go mod verify` → HTML-escaped-operator check on workflow files → RLS-6 non-`LOCAL` `SET app.tenant_id` grep → metric naming/registry-ratification checks → observability-standard lint (`metricslint.sh`, same as `make metrics-lint`) → events-bypass check (`check-forbidden-events-bypass.sh`, no raw SNS/SQS SDK calls or hand-built `events.Envelope{}` outside `platform-events`) → outbox-access check (`check-outbox-access.sh`, no hand-rolled SQL against `outbox_events` outside `platform-events`) → `gofmt` check → `go mod tidy` drift check → `go vet` → `golangci-lint` (incl. a `forbidigo` rule banning raw `pgxpool`/`pgx.Connect`/`sql.Open` outside `pgcommon.NewPool`) → `govulncheck` → Dockerfile base-image digest check (against `.docker-digests`) → `helm-check.sh` → `make helm-access-check` (CD-19 access matrix).
 - **`changelog-check.yml`** — fails a PR touching `internal/`, `api/`, `deploy/`, or `cmd/` without a `CHANGELOG.md` update.
 - **`release.yml`** — tag-triggered release pipeline: re-validate → build+cross-compile → Docker build/push/sign → optional deploy-gate → GitHub Release publish.
@@ -741,6 +744,27 @@ Nine workflow files:
 | `redis` | `valkey/valkey:9.2.1-alpine` | `6380 → 6379` | Advisory cache |
 | `floci` | `floci/floci:2.6.0-compat` | `4567 → 4566` | SNS/SQS/Glue Schema Registry (all services free/always-on) |
 | `floci-ui` | `floci/floci-ui:0.10.0` | `4500 → 4500` | Web console for `floci` — http://localhost:4500 |
+
+It also starts `keycloak` (`8089`) and the services this one calls, from their published `:main` images: `catalog-admin` (`8084`), `realm-provisioner` (`8083`), `group-mapping` (`8085`), `delegation` (`8086`), `token-service` (`8087`) and `audit-log` (`8088`). Those images are distroless, so they have no container healthcheck.
+
+#### Peer services (`peers` profile)
+
+`docker compose --profile peers up -d` adds the services around this one:
+
+| Service | Host port | Calls this service as |
+|---|---|---|
+| `authz-enrichment` | `8090`, `9191` (gRPC) | I-8, I-14 |
+| `event-consumer` | `8092` | I-3, I-4, I-5 |
+| `tender-acl` | `8093` | I-15 |
+| `user-profile` | `8094` | — (called by Delegation and Event Consumer) |
+| `commercial-billing` (+ `stripe-mock`) | `8095` | I-11, I-18 |
+| `commercial-entitlements` | `8096` | I-17 |
+| `notification-router` (+ `notification-migrate`) | `8097` (health only) | I-8, I-9, I-17, I-21 |
+| `token-issuer` (+ `openbao`) | `8098` | I-8, I-17 as `token-issuer-system` |
+
+- It needs two sibling checkouts for their setup scripts: `platform-token-issuer` (`TOKEN_ISSUER_DIR`) and `notification-common` (`NOTIFICATION_COMMON_DIR`). The issuer publishes no image: build `platform-token-issuer:local` in its checkout first.
+- `peer-db-init` and `peer-aws-init` create the peers' databases, queues and topics, also on an existing volume.
+- A `postgres_data` volume created before the `group_mapping_app` and `group_mapping_audit_drainer` roles were added to `scripts/init-dep-dbs.sh` needs them created by hand, or `group-mapping` will not start.
 
 `make docker-up` only starts `postgres`/`pgbouncer`/`redis`/`floci`/`floci-ui` — not `app` — so local dev typically still runs the service via `make run` for fast rebuilds. Host ports are deliberately offset from sibling `iam-user-profile2`'s (5433/5434/6379/4566) so both stacks can run side-by-side.
 
@@ -816,7 +840,8 @@ Reads (I-8 hot path, list endpoints, I-15) have **no** synchronous cross-service
 | **Entitlements Service** | I-17 | Tenant plan context (`plan`, `status`, `licensed_seats`, `feature_flags`, `residency_mode`, `trial_ends_at`) for re-deriving effective entitlement set after billing/tenant events; `feature_flags[]` merged with plan baseline by commercial-entitlements; O-4 triggers `TenantSettingChanged` → `tenant-entitlements-q` → Recompute (CD-13) |
 | **LLM Workers** (`llm-workers`, principal `llm-system`) | I-8 | Re-read a principal's memberships before each section, with no user request in hand (LLD rev 2.69); `llmSystemAllowedRoutes` limits it to I-8 |
 | **Notification router** (`notification-router`, principal `notification-system`) | I-21, I-17, I-9, I-8 | Recipients by role/department, tenant status/plan/branding, locale, a user's tenants (LLD rev 2.74); `notificationSystemAllowedRoutes` limits it to those four routes, 403 elsewhere (I-11 included, CD-54) |
-| **LLM Ingestion Service** | I-9 | Tenant default locale for prompt assembly |
+| **LLM Ingestion Service** (principal `ingestion-system`) | I-17 | Tenant erasure check; `ingestionSystemAllowedRoutes` limits it to I-17 |
+| **Platform Token Issuer** (`platform-token-issuer`, principal `token-issuer-system`, user id `…00b2`) | I-17, I-8 | Tenant status and membership before a token is issued, as fresh reads (`Cache-Control: no-cache` → `X-Read-Consistency: fresh`, LLD rev 2.79); `tokenIssuerSystemAllowedRoutes` limits it to those two routes. Helm `tokenIssuerCaller` is off until the issuer is deployed |
 | **Workflow Service** | I-13, I-19 | Validate-and-emit on tender assignee override — persists nothing here; assignee eligibility read (default assignees at publish, overrides, reassignment, delegation reroute) |
 | **Tender ACL Service** | I-15 | Grant-time membership-existence check (replaces composite FK lost across DB split) |
 | **Delegation Service** | I-15 | Grant-time membership-existence check (replaces composite FK lost across DB split) |
@@ -829,13 +854,13 @@ Reads (I-8 hot path, list endpoints, I-15) have **no** synchronous cross-service
 |---|---|---|
 | `tenant-orgm-q` | Realm Provisioner | `TenantIdentityProvisioned` (signup provisioning backstop: creates the tenant via I-1 if missing), `TenantRealmReady`, `TenantConverted`, `DirectPaidSignup`, `TrialExpired`, `TrialReactivated`, `TenantSuspended`, `TenantOffboarded`, `TenantReactivated` |
 | `billing-orgm-q` | Billing | `TenantSeatsChanged`, `TenantPlanChanged`, `TenantPaymentPastDue`, `TenantSubscriptionCancelled`, `TenantReactivated` |
-| `catalog-orgm-q` | Catalog / Admin Config Service | `DepartmentCatalogChanged` (clears `om:departments`), `PlanCatalogChanged` (clears `om:plans`, retires the plan's cached I-8 entries via `om:plans:gen:{plan}`; never writes `feature_flags`) |
+| `catalog-orgm-q` | Catalog / Admin Config Service | `DepartmentCatalogChanged` (clears `om:departments`), `PlanCatalogChanged` (clears `om:plans`, retires the plan's cached I-8 entries via `om:plans:gen:{plan}`; never writes `feature_flags`), `RoleCatalogChanged` (evicts `om:roles:{tenant}`) |
 
 **Events this service produces** (via `iam.membership.events` / `iam.tenant.events`) and their downstream consumers:
 
 | Consumer | Queue | Events consumed |
 |---|---|---|
-| **Audit Log Service** | `membership-audit-q` | Catch-all — all 10 membership events + `TenantCreated`, `TrialStarted` on `iam.tenant.events` |
+| **Audit Log Service** | `membership-audit-q` | Catch-all — all 10 membership events + `TenantCreated`, `TrialStarted`, `TenantSettingChanged` on `iam.tenant.events` |
 | **AuthZ Enrichment** | `membership-authz-q` | `DepartmentMembership*`, `TenantRole*`, `MembershipRevoked` — cache invalidation for `om:memberships:{tenant}:{user}` |
 | **Realm Provisioner** | `membership-realm-q` | `DepartmentMembershipGranted`/`LevelChanged`, `TenantRoleGranted`/`Revoked` — add/drop `requires-mfa` realm role |
 | **Notification** | `membership-notification-q` | `DepartmentMembership*`, `TenantRole*`, `MFAReset`, `MembershipRevoked`, `TenantMembershipsPurged` — emails, push/chat cleanup |
@@ -856,8 +881,8 @@ Reads (I-8 hot path, list endpoints, I-15) have **no** synchronous cross-service
 |---|---|
 | **PostgreSQL** (`org_membership` DB, shared RDS Multi-AZ) | Primary store — 10 tables, `FORCE ROW LEVEL SECURITY`, PgBouncer transaction pooling |
 | **Valkey** (Redis-compatible) | Advisory cache (`om:memberships:*`, 300 s ± 30 s jitter) — a miss or outage falls through to Postgres, never a hard failure |
-| **AWS SNS** | Two topics: `iam.membership.events` (10 event types via `RoutingPublisher`) and `iam.tenant.events` (2 event types) |
-| **AWS SQS** | `tenant-orgm-q`, `billing-orgm-q`, and `catalog-orgm-q` (each with a `-dlq`, `maxReceiveCount=5`); `catalog-orgm-q` subscribes to Catalog's `iam-catalog-events` with filter `[DepartmentCatalogChanged, PlanCatalogChanged]` (SRE/platform Terraform) |
+| **AWS SNS** | Two topics: `iam.membership.events` (10 event types via `RoutingPublisher`) and `iam.tenant.events` (3 event types) |
+| **AWS SQS** | `tenant-orgm-q`, `billing-orgm-q`, and `catalog-orgm-q` (each with a `-dlq`, `maxReceiveCount=5`); `catalog-orgm-q` subscribes to Catalog's `iam-catalog-events` with filter `[DepartmentCatalogChanged, PlanCatalogChanged, RoleCatalogChanged]` (SRE/platform Terraform) |
 | **AWS Glue Schema Registry** | `iam-membership-events` and `iam-tenant-events` — version UUIDs resolved once at startup by definition (publish); consumers only strip the header, and validate against embedded consumed schemas |
 
 ---
@@ -893,7 +918,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, extending the serv
 | [`.claude/request-flows.md`](.claude/request-flows.md) | Provisioning, delegate-impact resolution, invite→accept, concurrency, GDPR |
 | [`.claude/operations.md`](.claude/operations.md) | Security, observability, configuration, CI/CD, dependency degradation matrix |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Detailed architecture narrative with diagrams |
-| [`docs/lld/iam-lld-org-membership-service.md`](docs/lld/iam-lld-org-membership-service.md) | Full LLD v2.75 — §16 open-question register, §17 error taxonomy, §19 migration strategy |
+| [`docs/lld/iam-lld-org-membership-service.md`](docs/lld/iam-lld-org-membership-service.md) | Full LLD v2.79 — §16 open-question register, §17 error taxonomy, §19 migration strategy |
 | [`docs/observability/`](docs/observability/README.md) | Observability standard implementation: identity, tiers, CI enforcement, SLOs; generated [metric inventory](docs/observability/metric-registry.md); [renamed metrics](docs/observability/migration.md); [alert runbooks](docs/observability/runbooks.md) |
 | [`docs/runbook-schema-registry.md`](docs/runbook-schema-registry.md) | Schema-governance operator runbook |
 | [`docs/runbook-outbox-dead-letter.md`](docs/runbook-outbox-dead-letter.md) | Inspecting and reprocessing `outbox_dead_letters` |

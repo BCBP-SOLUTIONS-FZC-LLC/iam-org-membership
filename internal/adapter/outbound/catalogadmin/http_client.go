@@ -89,8 +89,9 @@ type catalogDepartmentsResponse struct {
 }
 
 // catalogPlansResponse mirrors catalog-admin-config's
-// InternalPlansResponse DTO (CAT-I2). All 14 published fields are decoded
-// so callers can access them without a re-fetch; Core only acts on a subset.
+// InternalPlansResponse DTO (CAT-I2). Core acts on a subset of the fields.
+// trial_profiles is deliberately not decoded: it is Entitlements' data, and a
+// field Core does not use must not be able to fail the whole plan fetch.
 type catalogPlansResponse struct {
 	Plans []struct {
 		Code                    string         `json:"code"`
@@ -107,7 +108,6 @@ type catalogPlansResponse struct {
 		APIRateLimitRPS         int            `json:"api_rate_limit_rps"`
 		AuditQueryWindowDays    int            `json:"audit_query_window_days"`
 		ModelTier               string         `json:"model_tier"`
-		TrialProfiles           []string       `json:"trial_profiles"`
 	} `json:"plans"`
 	RecordVersions map[string]int64 `json:"record_versions"`
 }
@@ -199,7 +199,6 @@ func (c *HTTPClient) Plans(ctx context.Context) ([]port.CatalogPlan, error) {
 			APIRateLimitRPS:         p.APIRateLimitRPS,
 			AuditQueryWindowDays:    p.AuditQueryWindowDays,
 			ModelTier:               p.ModelTier,
-			TrialProfiles:           p.TrialProfiles,
 		}
 	}
 	return plans, nil

@@ -55,6 +55,15 @@ func (s *CatalogService) WithLogger(log port.Logger) *CatalogService {
 	return s
 }
 
+// Uncached returns a copy of s with no cache: every call goes to
+// catalog-admin-config, there is no stale-if-error fallback and nothing is
+// written back. Fresh reads use it (LLD rev 2.79).
+func (s *CatalogService) Uncached() *CatalogService {
+	u := *s
+	u.cache = nil
+	return &u
+}
+
 const (
 	catalogCacheTTL      = 600 * time.Second
 	catalogStaleCacheTTL = 24 * time.Hour

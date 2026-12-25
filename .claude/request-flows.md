@@ -7,7 +7,7 @@ Signup BFF → `POST /internal/tenants` (I-1). One `RunInTx`:
 2. `INSERT tenant_departments` for 5 system departments
 3. `INSERT dept_role_labels` for 3 default role labels (preparator/reviewer/approver)
 4. `INSERT tenant_memberships` (owner, `status='active'`)
-5. `INSERT tenant_roles` (owner, `tenant_membership_id=<owner membership id>`, `role_code='tenant_owner'`, `granted_by=owner_user_id`) — I1-3, TM-8, TR-8
+5. `INSERT tenant_roles` (owner, `tenant_membership_id=<owner membership id>`, `role_id=<tenant_owner Catalog role UUID>`, `granted_by=owner_user_id`) — I1-3, TM-8, TR-8
 6. `outbox.Enqueue(TenantCreated)` + `outbox.Enqueue(TrialStarted)`
 7. COMMIT
 
@@ -82,7 +82,7 @@ MGET om:grm:{tenant}, om:gdm:{tenant}, om:gtrm:{tenant}
       miss → fail OPEN: empty resolution, I-10 still returns 200 (never fail the SAML login)
 RunInTx:
   For each resolved (dept, role_level) → UPSERT dept_memberships (same rule as §8.4)
-  For each resolved role_code → INSERT tenant_roles ON CONFLICT DO NOTHING (GTRM-4, additive-only)
+  For each resolved role_id → INSERT tenant_roles ON CONFLICT DO NOTHING (GTRM-4, additive-only)
     (granted_by = iam-system)
 COMMIT → DEL om:memberships, DEL om:dept_members per affected dept
 ```
@@ -267,7 +267,7 @@ Deliberately **pull, not push** — unlike RP-4's resolution for trial-expiry (�
 
 ```
 RequireAuth → ContextMiddleware → GUCBridge (app.tenant_id = x-tenant-id)
-  → RequireInternalCaller (iam-system all; commercial-system / llm-system / notification-system per-route allow-lists)
+  → RequireInternalCaller (iam-system all; commercial-system / llm-system / notification-system / ingestion-system / token-issuer-system per-route allow-lists)
   → BindPathTenant
        parse :id                         → 400 VALIDATION_ERROR (invalid_uuid)
        x-tenant-id ≠ path tenant?

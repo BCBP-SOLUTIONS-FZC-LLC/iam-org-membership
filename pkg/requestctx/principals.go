@@ -58,6 +58,16 @@ const (
 	// ingestion-system principal, outside the a1/c1/d1/e1 values so all five
 	// are distinguishable in logs and audit entries.
 	IngestionSystemSentinelUUID = "00000000-0000-0000-0000-0000000000f1"
+
+	// TokenIssuerSystemPrincipal is the reserved role string for the platform
+	// token issuer (platform-token-issuer). Accepted ONLY on I-17 and I-8, so
+	// that the issuer does not present itself as iam-system (LLD rev 2.79).
+	TokenIssuerSystemPrincipal = "token-issuer-system"
+
+	// TokenIssuerSystemSentinelUUID is the fixed UUID assigned to the
+	// token-issuer-system principal. …a2 sits in the iam-system range and
+	// …b1 is Audit Log's platform_tenant sentinel, so neither is used.
+	TokenIssuerSystemSentinelUUID = "00000000-0000-0000-0000-0000000000b2"
 )
 
 // CommercialSystemUUID is the sentinel UUID for commercial-system callers,
@@ -75,3 +85,7 @@ var NotificationSystemUUID = uuid.MustParse(NotificationSystemSentinelUUID)
 // IngestionSystemUUID is the sentinel UUID for ingestion-system callers,
 // exported so domain/service code can guard against it being enrolled as a member.
 var IngestionSystemUUID = uuid.MustParse(IngestionSystemSentinelUUID)
+
+// TokenIssuerSystemUUID is the sentinel UUID for token-issuer-system callers,
+// exported so domain/service code can guard against it being enrolled as a member.
+var TokenIssuerSystemUUID = uuid.MustParse(TokenIssuerSystemSentinelUUID)

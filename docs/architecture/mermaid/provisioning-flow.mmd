@@ -37,7 +37,7 @@ sequenceDiagram
         DB -->>- TX: 3 rows
         TX ->>+ DB: (4) INSERT tenant_memberships (owner, status=active)
         DB -->>- TX: 1 row
-        TX ->>+ DB: (5) INSERT tenant_roles (owner, role_code=tenant_owner,<br/>granted_by = owner_user_id) — I1-3, TM-8, TR-8
+        TX ->>+ DB: (5) INSERT tenant_roles (owner, role_id=tenant_owner Catalog UUID,<br/>granted_by = owner_user_id) — I1-3, TM-8, TR-8
         DB -->>- TX: 1 row
         TX ->>+ OB: (6a) Enqueue TenantCreated {tenant_id, slug, plan, status} — key {tenant_id}/{tenant_id}
         OB -->>- TX: inserted
@@ -53,7 +53,7 @@ sequenceDiagram
     H -->>- Caller: 201 (created) / 200 (replay)
 
     Note over Router,SNS_M: Outbox runner publishes, RoutingPublisher routes by domain.TopicForEvent(type)
-    Router ->> SNS_T: TenantCreated, TrialStarted (Core's only two produced events on this topic, §7.3)
+    Router ->> SNS_T: TenantCreated, TrialStarted
     Router ->> SNS_M: TenantRoleGranted
 
     Note over EC: Backstop: RP's TenantIdentityProvisioned on tenant-orgm-q runs this same I-1 flow<br/>(ProvisioningService.TrialSignup) when no tenant row exists — the BFF's call never completed;<br/>a no-op when the row exists (ON CONFLICT (id) DO NOTHING; first writer wins). Core does not<br/>consume its own TenantCreated/TrialStarted (HLD §9.1.1 disjoint produce/consume sets).

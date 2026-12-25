@@ -1153,7 +1153,7 @@ const docTemplate = `{
         },
         "/internal/tenants/{id}/plan-context": {
             "get": {
-                "description": "Returns {tenant_id, slug, display_name, logo_key (S3 key of the tenant logo, null when none; kept across a plan downgrade), branding_enabled (effective custom_branding is not none — hide logo_key when false), plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system and commercial-system (CD-19).",
+                "description": "Returns {tenant_id, slug, display_name, logo_key (S3 key of the tenant logo, null when none; kept across a plan downgrade), branding_enabled (effective custom_branding is not none — hide logo_key when false), plan, status, licensed_seats, feature_flags, residency_mode, record_version} + trial_ends_at (omitted when not in trial) from the om:tenant cache. Entitlements calls this on every billing/tenant event to re-derive the effective entitlement set (CD-13). feature_flags[] is the per-tenant operator delta merged by commercial-entitlements with the plan baseline. Accepts iam-system, commercial-system (CD-19), notification-system, ingestion-system and token-issuer-system. With Cache-Control: no-cache the answer is read from the database, with no cache, and carries X-Read-Consistency: fresh (LLD rev 2.79).",
                 "produces": [
                     "application/json"
                 ],
@@ -1169,6 +1169,12 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "no-cache reads the database, bypassing every cache; the answer then carries X-Read-Consistency: fresh",
+                        "name": "Cache-Control",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -1177,6 +1183,12 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        },
+                        "headers": {
+                            "X-Read-Consistency": {
+                                "type": "string",
+                                "description": "fresh — sent only when the request asked with Cache-Control: no-cache"
+                            }
                         }
                     },
                     "403": {
@@ -1466,7 +1478,7 @@ const docTemplate = `{
         },
         "/internal/users/{id}/memberships": {
             "get": {
-                "description": "SLO 15 ms cache-hit / 30 ms miss (§21). Derived ` + "`" + `member` + "`" + ` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter. Accepts iam-system (AuthZ Enrichment) and llm-system (llm-workers principal re-read, LLD rev 2.69).",
+                "description": "SLO 15 ms cache-hit / 30 ms miss (§21). Derived ` + "`" + `member` + "`" + ` role injected (TR-7). feature_flags is the sorted list of enabled flag names from planDefaults(plan) ⊕ tenants.feature_flags. Cache TTL 300s ± 30s jitter. Accepts iam-system (AuthZ Enrichment), llm-system (llm-workers principal re-read, LLD rev 2.69), notification-system and token-issuer-system. With Cache-Control: no-cache the answer is read from the database, with no cache, and carries X-Read-Consistency: fresh (LLD rev 2.79).",
                 "produces": [
                     "application/json"
                 ],
@@ -1490,6 +1502,12 @@ const docTemplate = `{
                         "name": "tenant_id",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "no-cache reads the database, bypassing every cache; the answer then carries X-Read-Consistency: fresh",
+                        "name": "Cache-Control",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -1498,6 +1516,12 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        },
+                        "headers": {
+                            "X-Read-Consistency": {
+                                "type": "string",
+                                "description": "fresh — sent only when the request asked with Cache-Control: no-cache"
+                            }
                         }
                     },
                     "400": {

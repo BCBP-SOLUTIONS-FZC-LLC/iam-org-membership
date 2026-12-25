@@ -220,7 +220,6 @@ type CatalogPlan struct {
 	APIRateLimitRPS         int
 	AuditQueryWindowDays    int
 	ModelTier               string
-	TrialProfiles           []string
 }
 
 // CatalogRole mirrors catalog-admin-config's wire shape for a single role

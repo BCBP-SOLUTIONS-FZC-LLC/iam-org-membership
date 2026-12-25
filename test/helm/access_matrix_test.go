@@ -19,7 +19,9 @@
 //     LLM Workers (GET */memberships, notPaths /api/v1/tenants/* —
 //     I-8, LLD rev 2.69), Notification router (GET */members, */plan-context,
 //     */locale, */memberships — rev 2.74) and LLM Ingestion (GET */plan-context
-//     — I-17 erasure check, LLD rev 2.77). Nothing else.
+//     — I-17 erasure check, LLD rev 2.77). Nothing else. The platform token
+//     issuer is off in both overlays; TestAccessMatrix_TokenIssuerEnabled pins
+//     what enabling it adds (I-17 and I-8, LLD rev 2.79).
 //   - NetworkPolicy (L4): the billing, commercial, bff and llm-workers namespaces are
 //     admitted only together with their caller's pod labels, on the API port
 //     only; no rule admits them (or every namespace) by namespace alone.
@@ -113,6 +115,14 @@ var wantPrincipals = map[string][]op{
 	},
 }
 
+// The platform token issuer's rule, rendered only when tokenIssuerCaller is
+// enabled (off in every overlay — the issuer is not deployed).
+const tokenIssuerPrincipal = trustDomain + "/ns/platform-token-issuer/sa/platform-token-issuer"
+
+var wantTokenIssuerOps = []op{
+	{Methods: []string{"GET"}, Paths: []string{"*/memberships", "*/plan-context"}, NotPaths: []string{"/api/v1/operator/*", "/api/v1/tenants/*"}},
+}
+
 // The workflow-app namespace rule — path-limited.
 var wantWorkflowOps = []op{
 	{Methods: []string{"GET"}, Paths: []string{"*/eligibility", "*/exists"}},
@@ -150,8 +160,11 @@ func TestAccessMatrix_Prod(t *testing.T)    { checkAccessMatrix(t, "values-prod.
 
 func checkAccessMatrix(t *testing.T, overlay string) {
 	t.Helper()
-	docs := render(t, overlay)
+	checkDocs(t, overlay, render(t, overlay))
+}
 
+func checkDocs(t *testing.T, overlay string, docs []map[string]any) {
+	t.Helper()
 	var aps, nps []map[string]any
 	for _, d := range docs {
 		switch d["kind"] {
@@ -169,6 +182,33 @@ func checkAccessMatrix(t *testing.T, overlay string) {
 	}
 	checkAuthorizationPolicy(t, overlay, aps[0])
 	checkNetworkPolicy(t, overlay, nps[0])
+}
+
+// TestAccessMatrix_TokenIssuerEnabled renders staging and prod with
+// tokenIssuerCaller on: the whole matrix must still hold, plus one principal
+// rule for the issuer and its pods-only NetworkPolicy peer.
+func TestAccessMatrix_TokenIssuerEnabled(t *testing.T) {
+	wantPrincipals[tokenIssuerPrincipal] = wantTokenIssuerOps
+	podScopedNamespaces["platform-token-issuer"] = []string{"platform-token-issuer"}
+	defer func() {
+		delete(wantPrincipals, tokenIssuerPrincipal)
+		delete(podScopedNamespaces, "platform-token-issuer")
+	}()
+	for _, overlay := range []string{"values-staging.yaml", "values-prod.yaml"} {
+		checkDocs(t, overlay, renderArgs(t, overlay,
+			"-f", filepath.Join(chartDir(), overlay), "--set", "tokenIssuerCaller.enabled=true"))
+	}
+}
+
+// TestAccessMatrix_TokenIssuerNeedsPodSelector: an empty selector would admit
+// the whole namespace, so the chart must not render.
+func TestAccessMatrix_TokenIssuerNeedsPodSelector(t *testing.T) {
+	args := append([]string{"template", releaseName, chartDir(), "--namespace", namespace}, sharedSets...)
+	args = append(args, "--set", "tokenIssuerCaller.enabled=true", "--set", "tokenIssuerCaller.podSelector=null")
+	out, err := exec.CommandContext(t.Context(), "helm", args...).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "tokenIssuerCaller.podSelector is required") {
+		t.Fatalf("want the podSelector failure, got err=%v\n%s", err, out)
+	}
 }
 
 // ── Istio AuthorizationPolicy ────────────────────────────────────────────

@@ -54,7 +54,7 @@ erDiagram
         uuid tenant_id FK
         uuid user_id
         uuid tenant_membership_id FK "composite (id,tenant_id,user_id) -> tenant_memberships, TR-8"
-        tenant_role role_code "ENUM tenant_owner-tenant_admin-tender_admin, 'member' barred at DB level (TR-7)"
+        uuid role_id "Catalog role UUID, no local FK (ADR-0009)"
         uuid granted_by "granter's Keycloak sub, audit only"
         bigint record_version
         timestamptz created_at
@@ -88,7 +88,7 @@ erDiagram
         uuid tenant_id FK
         citext email "case-insensitive — one PII exception, cleared at acceptance"
         text full_name "second PII exception, cleared at acceptance"
-        tenant_role_array initial_tenant_roles "native ENUM array, not jsonb"
+        uuid_array initial_tenant_roles "Catalog role UUIDs"
         jsonb initial_dept_mappings "[{department_id, level}], applied on acceptance"
         uuid invited_by "inviting admin's Keycloak sub"
         uuid keycloak_user_id "set post-RP CreateInvitedUser, nullable until then"

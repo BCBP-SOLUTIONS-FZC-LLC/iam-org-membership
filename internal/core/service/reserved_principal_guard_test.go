@@ -94,3 +94,24 @@ func TestMembershipService_ReservedPrincipal_NotificationSystem_IsBlockedBeforeT
 	result := svc.isServiceAccountOrDegrade(context.Background(), uuid.New(), requestctx.NotificationSystemUUID)
 	assert.True(t, result, "notification-system sentinel must be treated as a reserved principal")
 }
+
+// TestReservedPrincipal_EveryGuard: each enrolment guard blocks the
+// token-issuer-system and ingestion-system ids even when the Token Service
+// says "not a service account".
+func TestReservedPrincipal_EveryGuard(t *testing.T) {
+	stub := &tokenServiceAlwaysNotSA{}
+	guards := map[string]func(context.Context, uuid.UUID, uuid.UUID) bool{
+		"invitation":      (&InvitationService{tokenService: stub}).isServiceAccountOrDegrade,
+		"membership":      (&MembershipService{tokenService: stub}).isServiceAccountOrDegrade,
+		"dept membership": (&DeptMembershipService{tokenService: stub}).isServiceAccountOrDegrade,
+	}
+	ids := map[string]uuid.UUID{
+		"token-issuer-system": requestctx.TokenIssuerSystemUUID,
+		"ingestion-system":    requestctx.IngestionSystemUUID,
+	}
+	for guard, blocked := range guards {
+		for principal, id := range ids {
+			assert.True(t, blocked(context.Background(), uuid.New(), id), "%s guard must block %s", guard, principal)
+		}
+	}
+}
