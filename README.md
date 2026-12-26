@@ -762,7 +762,7 @@ It also starts `keycloak` (`8089`) and the services this one calls, from their p
 | `notification-router` (+ `notification-migrate`) | `8097` (health only) | I-8, I-9, I-17, I-21 |
 | `token-issuer` (+ `openbao`) | `8098` | I-8, I-17 as `token-issuer-system` |
 
-- It needs two sibling checkouts for their setup scripts: `platform-token-issuer` (`TOKEN_ISSUER_DIR`) and `notification-common` (`NOTIFICATION_COMMON_DIR`). The issuer publishes no image: build `platform-token-issuer:local` in its checkout first.
+- It needs two sibling checkouts for their setup scripts: `platform-token-issuer` (`TOKEN_ISSUER_DIR`) and `notification-common` (`NOTIFICATION_COMMON_DIR`). The issuer runs from `ghcr.io/bcbp-solutions-fzc-llc/platform-token-issuer:main`; set `TOKEN_ISSUER_IMAGE` to run a local build.
 - `peer-db-init` and `peer-aws-init` create the peers' databases, queues and topics, also on an existing volume.
 - A `postgres_data` volume created before the `group_mapping_app` and `group_mapping_audit_drainer` roles were added to `scripts/init-dep-dbs.sh` needs them created by hand, or `group-mapping` will not start.
 

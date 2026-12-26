@@ -838,9 +838,10 @@ services:
       redis:
         condition: service_healthy
 
-  # platform-token-issuer publishes no image: build it first with
-  # `docker build` in its checkout (TOKEN_ISSUER_DIR). It calls I-8 and I-17 as
-  # token-issuer-system, so `app` must be built from a commit that has LLD rev 2.79.
+  # platform-token-issuer calls I-8 and I-17 as token-issuer-system, so `app` must
+  # be built from a commit that has LLD rev 2.79. Its OpenBao setup, database
+  # bootstrap and caller policy come from its checkout (TOKEN_ISSUER_DIR); to run a
+  # local build instead, set TOKEN_ISSUER_IMAGE.
   openbao:
     image: openbao/openbao:2.7.3
     profiles: [peers]
@@ -864,7 +865,8 @@ services:
         condition: service_healthy
 
   token-issuer:
-    image: ${TOKEN_ISSUER_IMAGE:-platform-token-issuer:local}
+    image: ${TOKEN_ISSUER_IMAGE:-ghcr.io/bcbp-solutions-fzc-llc/platform-token-issuer:main}
+    platform: linux/amd64
     profiles: [peers]
     ports:
       - "8098:8080"
