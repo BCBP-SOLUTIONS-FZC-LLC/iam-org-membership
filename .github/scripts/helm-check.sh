@@ -90,6 +90,28 @@ echo "  ✔  helm lint passed"
 # so the GitHub Actions log folds remain matched even on failure.
 FAILED=0
 
+# kubeconform fetches the schemas from GitHub, which fails now and then. Keep
+# what was fetched and try again; an invalid manifest fails every attempt.
+SCHEMA_CACHE=$(mktemp -d)
+trap 'rm -rf "${SCHEMA_CACHE}"' EXIT
+
+validate_manifests() {
+  local attempt
+  for attempt in 1 2 3; do
+    printf '%s\n' "$1" \
+      | kubeconform \
+          -strict \
+          -summary \
+          -ignore-missing-schemas \
+          -cache "${SCHEMA_CACHE}" \
+          -kubernetes-version "${K8S_VERSION}" \
+          -output pretty \
+      && return 0
+    if [ "${attempt}" -lt 3 ]; then sleep $((attempt * 20)); fi
+  done
+  return 1
+}
+
 run_combo() {
   local label="$1"; shift
   echo "::group::helm template + kubeconform [${label}]"
@@ -107,13 +129,7 @@ run_combo() {
     return
   fi
 
-  if ! printf '%s\n' "${rendered}" \
-      | kubeconform \
-          -strict \
-          -summary \
-          -ignore-missing-schemas \
-          -kubernetes-version "${K8S_VERSION}" \
-          -output pretty; then
+  if ! validate_manifests "${rendered}"; then
     echo "::error file=${CHART_DIR},title=kubeconform [${label}]::Manifest validation failed for [${label}] — see output above"
     FAILED=1
   fi
